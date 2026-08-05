@@ -1,0 +1,1212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardiac Excitation Simulator</title>
+<style>
+  :root {
+    --bg:#07090d; --panel:#0e1218; --panel2:#131923; --line:#1e2634;
+    --ink:#e8edf4; --dim:#8a97ab; --dim2:#5d6a7d;
+    --hot:#ff8a3c; --gold:#e0b95c; --ecg:#3ddc84; --danger:#ff5566; --cool:#5b8cff;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,sans-serif;
+    -webkit-font-smoothing:antialiased; }
+  a { color:var(--gold); }
+
+  .wrap { max-width:1240px; margin:0 auto; padding:26px 22px 60px; }
+
+  header { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap;
+    border-bottom:1px solid var(--line); padding-bottom:14px; margin-bottom:22px; }
+  header h1 { font-size:19px; font-weight:650; letter-spacing:-.01em; margin:0; }
+  header .sub { color:var(--dim); font-size:12.5px; }
+
+  .layout { display:grid; grid-template-columns:minmax(0,1fr) 290px; gap:22px; align-items:start; }
+  @media (max-width:900px){ .layout { grid-template-columns:1fr; } }
+
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; }
+
+  .stage { position:relative; padding:10px; display:flex; justify-content:center; }
+  #heart { width:100%; max-width:600px; height:auto; display:block; border-radius:8px;
+    background:radial-gradient(ellipse at 50% 42%, #10151d 0%, #070a0e 72%); cursor:crosshair; }
+  .stage .hint { position:absolute; left:20px; bottom:18px; font-size:11px; color:var(--dim2);
+    pointer-events:none; letter-spacing:.02em; }
+
+  /* ── control panel ── */
+  .panel { padding:16px; display:flex; flex-direction:column; gap:16px; }
+  .grp { display:flex; flex-direction:column; gap:8px; }
+  .grp > .lbl { font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim2); font-weight:600; }
+
+  button { font:inherit; font-size:12.5px; color:var(--ink); background:var(--panel2);
+    border:1px solid var(--line); border-radius:9px; padding:8px 10px; cursor:pointer;
+    transition:background .13s,border-color .13s,color .13s; text-align:left; }
+  button:hover { background:#1a2230; border-color:#2c3648; }
+  button:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+  button.on { border-color:var(--gold); color:var(--gold); background:rgba(224,185,92,.09); }
+  button.danger { color:#ffb3bd; }
+  button.danger:hover { border-color:var(--danger); }
+  button.wide { width:100%; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+
+  .toggles { display:flex; flex-direction:column; gap:6px; }
+  .toggles button { display:flex; align-items:center; gap:8px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#2c3648; flex:none; }
+  button.on .dot { background:var(--gold); box-shadow:0 0 8px rgba(224,185,92,.7); }
+
+  input[type=range] { width:100%; accent-color:var(--gold); }
+  .slider-head { display:flex; justify-content:space-between; font-size:11.5px; color:var(--dim); }
+  .slider-head b { color:var(--ink); font-variant-numeric:tabular-nums; font-weight:600; }
+
+  .readout { display:grid; grid-template-columns:1fr auto; gap:4px 10px; font-size:12px; }
+  .readout dt { color:var(--dim); }
+  .readout dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; font-weight:600; }
+  #rhythm { color:var(--ecg); }
+  #rhythm.bad { color:var(--danger); }
+
+  /* ── ecg ── */
+  .ecg-card { margin-top:22px; padding:12px 14px 10px; }
+  .ecg-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px; }
+  .ecg-head h2 { margin:0; font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim2); font-weight:600; }
+  .ecg-head .cal { font-size:11px; color:var(--dim2); font-variant-numeric:tabular-nums; }
+  #ecg { width:100%; height:auto; display:block; border-radius:8px; background:#0a0d12; }
+
+  .legend { display:flex; flex-wrap:wrap; gap:14px; margin-top:14px; font-size:11.5px; color:var(--dim); }
+  .legend span { display:inline-flex; align-items:center; gap:6px; }
+  .sw { width:11px; height:11px; border-radius:3px; flex:none; }
+
+  .notes { margin-top:26px; color:var(--dim); font-size:12.5px; line-height:1.7; max-width:78ch; }
+  .notes b { color:var(--ink); font-weight:600; }
+  .notes code { background:var(--panel2); border:1px solid var(--line); border-radius:4px;
+    padding:1px 5px; font-size:11.5px; color:var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Cardiac Excitation Simulator</h1>
+    <span class="sub">Aliev–Panfilov reaction–diffusion on an anatomical conduction system · propagation vectors · derived ECG</span>
+  </header>
+
+  <div class="layout">
+    <div class="card stage">
+      <canvas id="heart" width="600" height="740"></canvas>
+      <div class="hint">click the myocardium to stimulate</div>
+    </div>
+
+    <div class="card panel">
+      <div class="grp">
+        <div class="lbl">Transport</div>
+        <div class="row2">
+          <button id="btnPlay" class="on">Pause</button>
+          <button id="btnReset">Reset</button>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">Sinus rate</div>
+        <div class="slider-head"><span>SA node</span><b><span id="bpmVal">72</span> bpm</b></div>
+        <input id="bpm" type="range" min="40" max="180" step="1" value="72">
+      </div>
+
+      <div class="grp">
+        <div class="lbl">Speed</div>
+        <div class="slider-head"><span>playback</span><b><span id="spdVal">0.50</span>×</b></div>
+        <input id="spd" type="range" min="0.1" max="1.0" step="0.05" value="0.5">
+      </div>
+
+      <div class="grp">
+        <div class="lbl">Pathology</div>
+        <button id="btnBlock" class="wide">3rd-degree AV block</button>
+        <button id="btnReentry" class="wide danger">Induce reentry (VF)</button>
+        <button id="btnDefib" class="wide">Defibrillate</button>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">Overlays</div>
+        <div class="toggles">
+          <button id="tgArrows" class="on"><span class="dot"></span>Propagation vectors</button>
+          <button id="tgLabels" class="on"><span class="dot"></span>Anatomy labels</button>
+          <button id="tgRefr"   class="on"><span class="dot"></span>Refractory shading</button>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">Monitor</div>
+        <dl class="readout">
+          <dt>Rhythm</dt><dd id="rhythm">—</dd>
+          <dt>Rate</dt><dd><span id="hr">—</span> bpm</dd>
+          <dt>PR</dt><dd><span id="pr">—</span> ms</dd>
+          <dt>QRS</dt><dd><span id="qrs">—</span> ms</dd>
+          <dt>QT</dt><dd><span id="qt">—</span> ms</dd>
+          <dt>Elapsed</dt><dd id="clock">0.0 s</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <div class="card ecg-card">
+    <div class="ecg-head">
+      <h2>Lead II · derived from the field</h2>
+      <span class="cal">25 mm/s · 6 s sweep</span>
+    </div>
+    <canvas id="ecg" width="1200" height="260"></canvas>
+  </div>
+
+  <div class="legend">
+    <span><i class="sw" style="background:#ff8a3c"></i>depolarized (excited)</span>
+    <span><i class="sw" style="background:#6f5bd6"></i>refractory (cannot re-excite)</span>
+    <span><i class="sw" style="background:#3b2b33"></i>resting myocardium</span>
+    <span><i class="sw" style="background:#d9c27a"></i>His–Purkinje (fast)</span>
+    <span><i class="sw" style="background:#4a5568"></i>fibrous annulus (insulating)</span>
+  </div>
+
+  <div class="notes">
+    <p>Each cell obeys the Aliev–Panfilov equations,
+    <code>∂u/∂t = ∇·(D∇u) − k·u(u−a)(u−1) − u·v</code> and
+    <code>∂v/∂t = (ε₀ + μ₁v/(μ₂+u))(−v − k·u(u−a−1))</code>, where <b>u</b> is normalized
+    membrane voltage and <b>v</b> is the recovery variable that makes just-fired tissue
+    refractory. Nothing about the heartbeat is scripted: the SA node is stimulated on a
+    timer, and everything after that — the atrial sweep, the delay at the AV node, the
+    fast His–Purkinje run, apex-to-base ventricular activation — is the consequence of
+    where the conduction tissue sits and how fast each region diffuses charge.</p>
+    <p>The <b>vectors</b> point along −∇u, the direction the wavefront is actually
+    travelling, and are drawn only on a live front. The <b>ECG</b> is a pseudo-electrogram
+    integrated over the whole field, <code>φ = Σ (∇u·r̂)/r²</code> at a virtual electrode
+    placed down and to the left — so the P wave, PR interval, QRS and T wave are read out
+    of the same physics you are watching, and they fall apart on their own during
+    fibrillation.</p>
+    <p><b>Try:</b> block the AV node and watch P waves march independently of the QRS.
+    Induce reentry and watch a rotor pin itself in the ventricle while the vectors circle
+    the phase singularity. Then defibrillate: depolarizing everything at once leaves the
+    rotor nowhere to propagate, and sinus takes back over.</p>
+  </div>
+
+</div>
+
+<script>
+"use strict";
+// ═══════════════════════════════════════════════════════════════════════════
+//  Cardiac excitation simulator — anatomy, solver, renderer, pseudo-ECG.
+//  No dependencies; everything below is plain ES2018 + canvas 2D.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ── grid ───────────────────────────────────────────────────────────────────
+const GW = 150, GH = 185, GN = GW * GH;
+
+// ── region codes ───────────────────────────────────────────────────────────
+const EMPTY = 0, ATRIAL = 1, SAN = 2, AVN = 3, PURK = 4, VENT = 5, INERT = 6, BACH = 7;
+
+// ── model constants (Aliev–Panfilov) ───────────────────────────────────────
+const AP_K = 8.0, AP_A = 0.15, MU1 = 0.2, MU2 = 0.3;
+
+// The published Aliev–Panfilov scaling (1 time unit = 12.9 ms with D = 1)
+// assumes a cell about 6 mm wide.  This grid resolves the heart at ~0.75 mm,
+// so both the time scale and the recovery rate have to be rescaled to match —
+// `msPerTU` and `recov` below are fitted by measuring conduction velocity and
+// action-potential duration directly out of the model (see README).
+const P = {
+  dt:      0.03,   // dimensionless time step (CFL: dt · Dmax · 4 < 1)
+  dscale:  1.0,    // global diffusion multiplier
+  msPerTU: 2.478,  // ms per dimensionless time unit  (fitted: CV = 0.5 mm/ms)
+  recov:   0.0849, // global scaling of the recovery rate    (fitted: APD = 300 ms)
+  apdGradTM:  0.25, // endo→epi APD shortening
+  apdGradLAT: 1.50, // (see retune)
+  vfSubstrate: 2.20, // late-activated tissue repolarizes sooner → upright T wave
+};
+const msPerStep = () => P.dt * P.msPerTU;
+const ECG_EVERY = 8;                      // ECG sample every N steps (~1 kHz)
+
+// per-region diffusion and recovery rate.  ε₀ sets action-potential duration
+// (bigger ε₀ → shorter AP); D sets conduction velocity (CV ∝ √D).
+// `rec` multiplies the whole recovery rate and is the real handle on action-
+// potential duration (APD ∝ 1/rec).  ε₀ alone is a weak lever here, because the
+// μ₁·v term dominates g during the plateau.
+const REGION = {
+  [ATRIAL]: { D: 2.40, eps: 0.0090, rec: 1.85 },  // short AP — atria repolarize early
+  [SAN]:    { D: 2.40, eps: 0.0090, rec: 1.85 },  // pacemaker, driven by the pacing timer
+  [BACH]:   { D: 3.20, eps: 0.0090, rec: 1.85 },  // Bachmann's bundle — fast interatrial tract
+  [AVN]:    { D: 0.300, eps: 0.0090, rec: 1.60 }, // decremental — this is the PR segment
+  [PURK]:   { D: 6.00, eps: 0.0020, rec: 0.90 },  // His-Purkinje: fast, and the longest AP
+  [VENT]:   { D: 1.00, eps: 0.0030, rec: 1.00 },  // working ventricular myocardium
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  1. GEOMETRY
+//     Outlines are hand-authored control polygons in normalized [0,1]² with
+//     x → viewer right, y → down.  Anterior view, so the patient's right heart
+//     (RA/RV) is on the viewer's left and the apex points down and right.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const OUTLINE = {
+  // Ventricular epicardium: a cone, wide at the base and tapering to a single
+  // apex at the bottom right — not an oval.  This silhouette is most of what
+  // makes the image read as a heart.
+  ventricles: [
+    [0.400,0.452],[0.268,0.458],[0.208,0.508],[0.183,0.586],[0.196,0.678],
+    [0.252,0.786],[0.354,0.880],[0.472,0.940],[0.586,0.958],[0.694,0.900],
+    [0.780,0.790],[0.820,0.668],[0.822,0.556],[0.796,0.488],[0.740,0.454],
+    [0.600,0.448],
+  ],
+  // Left ventricle: a narrow, thick-walled cavity on the long axis toward the
+  // apex.  The wall works out ~3× the right ventricle's, as it should.
+  lvCavity: [
+    [0.580,0.508],[0.664,0.520],[0.732,0.592],[0.752,0.690],[0.716,0.794],
+    [0.652,0.852],[0.596,0.792],[0.566,0.690],[0.557,0.580],
+  ],
+  // Right ventricle: a crescent wrapped around the septum behind a thin wall.
+  // The right ventricle stops short of the apex — the apex is all left
+  // ventricle, which is why it is drawn as a crescent riding the septum.
+  rvCavity: [
+    [0.344,0.492],[0.284,0.542],[0.244,0.628],[0.272,0.724],[0.348,0.786],
+    [0.416,0.756],[0.462,0.676],[0.502,0.596],[0.478,0.512],
+  ],
+  ra: [
+    [0.400,0.437],[0.235,0.435],[0.190,0.378],[0.175,0.300],[0.215,0.238],
+    [0.290,0.210],[0.362,0.242],[0.396,0.322],[0.412,0.402],
+  ],
+  la: [
+    [0.520,0.437],[0.515,0.358],[0.540,0.280],[0.606,0.228],[0.692,0.222],
+    [0.762,0.272],[0.786,0.352],[0.760,0.430],
+  ],
+};
+
+// Atrial walls are thin shells; the cavity is the outline pulled in toward its
+// own centroid, which keeps mask and vector outline in exact agreement.
+function insetPolygon(poly, t) {
+  let cx = 0, cy = 0;
+  for (const p of poly) { cx += p[0]; cy += p[1]; }
+  cx /= poly.length; cy /= poly.length;
+  return poly.map(([x, y]) => [x + (cx - x) * t, y + (cy - y) * t]);
+}
+OUTLINE.raCavity = insetPolygon(OUTLINE.ra, 0.22);
+OUTLINE.laCavity = insetPolygon(OUTLINE.la, 0.22);
+
+// Great vessels are drawn as vector decoration only — they carry no charge, and
+// keeping them out of the mask means they can never sever a conduction path.
+const VESSELS = [
+  // aorta: root between the atria, arching over to the viewer's left
+  { pts: [[0.470,0.440],[0.480,0.330],[0.494,0.228],[0.452,0.146],[0.374,0.108],[0.300,0.122]], w: 0.050 },
+  // pulmonary trunk, crossing in front of the aortic root
+  { pts: [[0.432,0.446],[0.422,0.356],[0.448,0.272],[0.516,0.232],[0.596,0.252]], w: 0.043 },
+];
+
+// The atrioventricular groove: fibrous, insulating, and pierced only by the
+// AV node.  Without this band the atria would drive the ventricles directly
+// and there would be no PR interval at all.
+const ANNULUS = { y0: 0.437, y1: 0.470, x0: 0.130, x1: 0.880 };
+
+// Interatrial septum / common atrial floor: gives the two atria a shared base
+// and, with it, somewhere for the AV node to sit.
+const ATRIAL_FLOOR = { pts: [[0.392,0.416],[0.462,0.412],[0.528,0.416]], w: 0.036 };
+const BACHMANN = { pts: [[0.394,0.268],[0.468,0.252],[0.546,0.272]], w: 0.030 };
+
+const AV_NODE  = { pts: [[0.455,0.408],[0.458,0.462],[0.468,0.516]], w: 0.026 };
+const SA_NODE  = { x: 0.228, y: 0.262, r: 0.026 };
+const HIS      = { pts: [[0.468,0.512],[0.492,0.554],[0.516,0.596]], w: 0.020 };
+const LBB      = { pts: [[0.516,0.596],[0.560,0.680],[0.606,0.790],[0.632,0.858]], w: 0.017 };
+const RBB      = { pts: [[0.516,0.596],[0.498,0.684],[0.458,0.772],[0.408,0.822]], w: 0.017 };
+
+// ── curve + raster helpers ─────────────────────────────────────────────────
+
+// Closed Catmull-Rom through the control points, resampled to `n` vertices.
+// Hand-drawn polygons look faceted; this makes the chambers read as organs.
+function smoothClosed(ctrl, n = 360) {
+  const m = ctrl.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * m, s = Math.floor(t), f = t - s;
+    const p0 = ctrl[(s - 1 + m) % m], p1 = ctrl[s % m],
+          p2 = ctrl[(s + 1) % m], p3 = ctrl[(s + 2) % m];
+    const f2 = f * f, f3 = f2 * f;
+    out.push([
+      0.5 * ((2*p1[0]) + (-p0[0]+p2[0])*f + (2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*f2 + (-p0[0]+3*p1[0]-3*p2[0]+p3[0])*f3),
+      0.5 * ((2*p1[1]) + (-p0[1]+p2[1])*f + (2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*f2 + (-p0[1]+3*p1[1]-3*p2[1]+p3[1])*f3),
+    ]);
+  }
+  return out;
+}
+
+const CURVE = {};
+for (const k in OUTLINE) CURVE[k] = smoothClosed(OUTLINE[k]);
+
+// grid cell → normalized coords (cell centres)
+const nx = x => (x + 0.5) / GW;
+const ny = y => (y + 0.5) / GH;
+
+function fillPolygon(poly) {
+  const mask = new Uint8Array(GN);
+  for (let y = 0; y < GH; y++) {
+    const py = ny(y);
+    for (let x = 0; x < GW; x++) {
+      const px = nx(x);
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const yi = poly[i][1], yj = poly[j][1];
+        if ((yi > py) !== (yj > py)) {
+          const xa = poly[i][0] + (py - yi) / (yj - yi) * (poly[j][0] - poly[i][0]);
+          if (px < xa) inside = !inside;
+        }
+      }
+      if (inside) mask[y * GW + x] = 1;
+    }
+  }
+  return mask;
+}
+
+// Thick polyline → mask.  Used for vessels and for the His/bundle branches.
+function fillStroke(pts, w) {
+  const mask = new Uint8Array(GN), h = w * 0.5, h2 = h * h;
+  for (let y = 0; y < GH; y++) {
+    const py = ny(y);
+    for (let x = 0; x < GW; x++) {
+      const px = nx(x);
+      let best = Infinity;
+      for (let s = 0; s < pts.length - 1; s++) {
+        const [ax, ay] = pts[s], [bx, by] = pts[s + 1];
+        const dx = bx - ax, dy = by - ay, len2 = dx*dx + dy*dy;
+        let t = len2 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const qx = px - (ax + t*dx), qy = py - (ay + t*dy);
+        const d2 = qx*qx + qy*qy;
+        if (d2 < best) best = d2;
+      }
+      if (best <= h2) mask[y * GW + x] = 1;
+    }
+  }
+  return mask;
+}
+
+function fillDisc(cx, cy, r) {
+  const mask = new Uint8Array(GN), r2 = r * r;
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+    const dx = nx(x) - cx, dy = ny(y) - cy;
+    if (dx*dx + dy*dy <= r2) mask[y * GW + x] = 1;
+  }
+  return mask;
+}
+
+function dilate(mask, r) {
+  let cur = mask;
+  for (let it = 0; it < r; it++) {
+    const next = new Uint8Array(GN);
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      const i = y * GW + x;
+      if (cur[i] ||
+          (x > 0 && cur[i-1]) || (x < GW-1 && cur[i+1]) ||
+          (y > 0 && cur[i-GW]) || (y < GH-1 && cur[i+GW])) next[i] = 1;
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+// ── build the region map ───────────────────────────────────────────────────
+function buildAnatomy() {
+  const reg = new Uint8Array(GN);
+  const paint = (mask, code, onlyOver) => {
+    for (let i = 0; i < GN; i++) {
+      if (!mask[i]) continue;
+      if (onlyOver && !onlyOver.includes(reg[i])) continue;
+      reg[i] = code;
+    }
+  };
+
+  // 2. ventricular myocardium = epicardial outline minus the two cavities
+  const vOuter = fillPolygon(CURVE.ventricles);
+  const lvCav  = fillPolygon(CURVE.lvCavity);
+  const rvCav  = fillPolygon(CURVE.rvCavity);
+  const vMyo   = new Uint8Array(GN);
+  for (let i = 0; i < GN; i++) if (vOuter[i] && !lvCav[i] && !rvCav[i]) vMyo[i] = 1;
+  paint(vMyo, VENT);
+  // remember the cavities: they look like empty space to the solver, but the
+  // repolarization gradient needs to tell endocardium from epicardium
+  const cavity = new Uint8Array(GN);
+  for (let i = 0; i < GN; i++) if (lvCav[i] || rvCav[i]) cavity[i] = 1;
+  const blood = new Uint8Array(GN);
+  for (let i = 0; i < GN; i++) if (cavity[i]) blood[i] = 1;
+
+  // 3. atrial walls: thin shells between each outline and its inset cavity
+  const raOuter = fillPolygon(CURVE.ra),       laOuter = fillPolygon(CURVE.la);
+  const raCav   = fillPolygon(CURVE.raCavity), laCav   = fillPolygon(CURVE.laCavity);
+  const aMyo = new Uint8Array(GN);
+  for (let i = 0; i < GN; i++) {
+    if ((raOuter[i] && !raCav[i]) || (laOuter[i] && !laCav[i])) aMyo[i] = 1;
+  }
+  paint(aMyo, ATRIAL, [EMPTY, INERT]);
+  paint(fillStroke(ATRIAL_FLOOR.pts, ATRIAL_FLOOR.w), ATRIAL, [EMPTY, INERT]);
+  for (let i = 0; i < GN; i++) if (raCav[i] || laCav[i]) blood[i] = 1;
+
+  // 3b. Bachmann's bundle — the interatrial connection.  Without it the left
+  //     atrium is an electrical island and never contributes to the P wave.
+  paint(fillStroke(BACHMANN.pts, BACHMANN.w), BACH, [EMPTY, INERT, ATRIAL]);
+
+  // 4. fibrous annulus — insulate atria from ventricles everywhere
+  const band = new Uint8Array(GN);
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+    const px = nx(x), py = ny(y);
+    if (py >= ANNULUS.y0 && py <= ANNULUS.y1 && px >= ANNULUS.x0 && px <= ANNULUS.x1)
+      band[y * GW + x] = 1;
+  }
+  paint(band, INERT, [ATRIAL, VENT]);
+
+  // 5. …then punch the one legitimate hole through it
+  paint(fillStroke(AV_NODE.pts, AV_NODE.w), AVN, [ATRIAL, VENT, INERT, EMPTY]);
+
+  // 6. His bundle and the two bundle branches
+  paint(fillStroke(HIS.pts, HIS.w), PURK, [VENT, INERT, EMPTY]);
+  paint(fillStroke(LBB.pts, LBB.w), PURK, [VENT]);
+  paint(fillStroke(RBB.pts, RBB.w), PURK, [VENT]);
+
+  // 7. Purkinje network: an endocardial rind over the apical two-thirds of both
+  //    cavities.  This is what makes the ventricles fire apex-first and keeps
+  //    the QRS narrow.
+  const endo = new Uint8Array(GN);
+  const lvSkin = dilate(lvCav, 3), rvSkin = dilate(rvCav, 3);
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+    const i = y * GW + x;
+    if (ny(y) < 0.55) continue;
+    if ((lvSkin[i] && !lvCav[i]) || (rvSkin[i] && !rvCav[i])) endo[i] = 1;
+  }
+  paint(endo, PURK, [VENT]);
+
+  // 8. SA node, high in the right atrial wall
+  paint(fillDisc(SA_NODE.x, SA_NODE.y, SA_NODE.r), SAN, [ATRIAL, EMPTY]);
+
+  for (let i = 0; i < GN; i++) if (reg[i] !== EMPTY) blood[i] = 0;
+  return { reg, cavity, blood };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  2. SOLVER
+// ═══════════════════════════════════════════════════════════════════════════
+
+class Heart {
+  constructor() {
+    const anat = buildAnatomy();
+    this.reg = anat.reg;
+    this.cavity = anat.cavity;
+    this.blood = anat.blood;
+    this.u = new Float32Array(GN);
+    this.v = new Float32Array(GN);
+    this.un = new Float32Array(GN);
+    this.vn = new Float32Array(GN);
+    this.D = new Float32Array(GN);
+    this.eps = new Float32Array(GN);
+    this.rec = new Float32Array(GN);
+    this.tis = new Uint8Array(GN);
+
+    const list = [];
+    for (let i = 0; i < GN; i++) {
+      const r = this.reg[i];
+      if (r === EMPTY || r === INERT) continue;
+      this.tis[i] = 1;
+      list.push(i);
+    }
+    this.idx = Int32Array.from(list);
+    this.baseD = new Float32Array(GN);
+    this.tm = this.transmural();
+    this.lat = null;
+    this.substrate = 1.0;
+    this.retune();
+
+    // beat-interval state machine (see tickIntervals)
+    this.iv = { pr: null, qrs: null, qt: null };
+    this._bs = 'idle'; this.disorg = 0;
+    this._tP0 = 0; this._tV0 = 0; this._tVend = 0;
+
+    this.cells = {
+      sa:   this.cellsOf(SAN),
+      avn:  this.cellsOf(AVN),
+      his:  this.cellsNear(HIS.pts[2][0], HIS.pts[2][1], 0.035, [PURK, VENT]),
+      atria: this.idx.filter(i => this.reg[i] === ATRIAL || this.reg[i] === BACH || this.reg[i] === SAN),
+      vmass: this.idx.filter(i => this.reg[i] === VENT),
+      vent: this.idx.filter(i => this.reg[i] === VENT || this.reg[i] === PURK),
+    };
+
+    this.stims = [];
+    this.timeMs = 0;
+    this.sinceSinus = 1e9;   // fire immediately on first step
+    this.sinceEscape = 0;
+    this.bpm = 72;
+    this.avBlock = false;
+
+    this.ecg = [];           // rolling pseudo-ECG samples
+    this.ecgT = [];
+    this.stepCount = 0;
+    this.beats = [];         // detected R-peak times (ms)
+    this.pWaves = [];        // detected P-wave times (ms)
+    this.reentry = false;
+    this.iv = { pr: null, qrs: null, qt: null };
+    this._bs = 'idle';
+
+    // Two-pass calibration: the coefficients above give a uniform APD; run one
+    // beat to learn when each cell activates, then re-tune with the
+    // repolarization gradient keyed to that activation map (see retune).
+    this.lat = this.computeLat();
+    this.retune();
+    this.reset();
+  }
+
+  // Transmural coordinate over the ventricular wall: 0 at the endocardial
+  // surface, 1 at the epicardial surface.  Two breadth-first sweeps inward from
+  // each surface; the depth ratio is the coordinate.
+  transmural() {
+    const isWall = i => this.reg[i] === VENT || this.reg[i] === PURK;
+    const bfs = seeds => {
+      const d = new Int32Array(GN).fill(-1);
+      let q = [];
+      for (const i of seeds) { d[i] = 0; q.push(i); }
+      while (q.length) {
+        const next = [];
+        for (const i of q) {
+          const x = i % GW;
+          const nb = [x > 0 ? i-1 : -1, x < GW-1 ? i+1 : -1, i-GW, i+GW];
+          for (const j of nb) {
+            if (j < 0 || j >= GN || !isWall(j) || d[j] !== -1) continue;
+            d[j] = d[i] + 1; next.push(j);
+          }
+        }
+        q = next;
+      }
+      return d;
+    };
+    const endoSeed = [], epiSeed = [];
+    for (const i of this.idx) {
+      if (!isWall(i)) continue;
+      const x = i % GW;
+      const nb = [x > 0 ? i-1 : -1, x < GW-1 ? i+1 : -1, i-GW, i+GW];
+      for (const j of nb) {
+        if (j < 0 || j >= GN) { epiSeed.push(i); break; }
+        if (isWall(j)) continue;
+        if (this.cavity[j]) { endoSeed.push(i); break; }
+        if (this.reg[j] === EMPTY || this.reg[j] === INERT) { epiSeed.push(i); break; }
+      }
+    }
+    const dEndo = bfs(endoSeed), dEpi = bfs(epiSeed);
+    const tm = new Float32Array(GN);
+    for (const i of this.idx) {
+      if (!isWall(i)) continue;
+      const a = dEndo[i] < 0 ? 99 : dEndo[i], b = dEpi[i] < 0 ? 99 : dEpi[i];
+      tm[i] = (a + b) > 0 ? a / (a + b) : 0.5;
+    }
+    return tm;
+  }
+
+  // One sinus beat with the coefficients as they currently stand, recording
+  // when each ventricular cell first depolarizes.  Returned normalized to
+  // [0,1] across the ventricle.
+  computeLat() {
+    const saveU = this.u.slice(), saveV = this.v.slice();
+    const saveT = this.timeMs, saveStims = this.stims.slice();
+    this.u.fill(0); this.v.fill(0); this.stims = [];
+    this.stim(this.cells.sa, 4);
+
+    const lat = new Float32Array(GN).fill(-1);
+    const wall = this.idx.filter(i => this.reg[i] === VENT || this.reg[i] === PURK);
+    let left = wall.length;
+    const maxSteps = Math.round(900 / msPerStep());
+    for (let k = 0; k < maxSteps && left > 0; k++) {
+      this.step();
+      for (const i of wall) if (lat[i] < 0 && this.u[i] > 0.5) { lat[i] = k; left--; }
+    }
+
+    let lo = Infinity, hi = -Infinity;
+    for (const i of wall) if (lat[i] >= 0) { if (lat[i] < lo) lo = lat[i]; if (lat[i] > hi) hi = lat[i]; }
+    const span = Math.max(1, hi - lo);
+    const out = new Float32Array(GN);
+    for (const i of wall) out[i] = lat[i] < 0 ? 1 : Math.min(1, Math.max(0, (lat[i] - lo) / span));
+
+    this.u.set(saveU); this.v.set(saveV);
+    this.timeMs = saveT; this.stims = saveStims;
+    this.stepCount = 0; this.ecg.length = 0; this.ecgT.length = 0; this.beats.length = 0;
+    return out;
+  }
+
+  // rebuild the per-cell coefficient arrays from REGION / P
+  retune() {
+    for (const i of this.idx) {
+      const r = this.reg[i];
+      this.baseD[i] = REGION[r].D;
+      this.eps[i] = REGION[r].eps;
+      let rc = P.recov * REGION[r].rec;
+      // Ventricular repolarization gradient.  With a uniform APD the tissue
+      // that depolarizes last also repolarizes last, which forces a T wave
+      // opposite the QRS.  Real ventricles repolarize base-first, and that
+      // reversal is what makes the T wave concordant with the QRS — so the
+      // basal myocardium is given a shorter action potential here.
+      if (r === VENT || r === PURK) {
+        rc *= this.substrate;
+        rc *= 1 + P.apdGradTM * this.tm[i];
+        // The dominant term.  Ventricular activation spans ~120 ms, far more
+        // than the ~10 ms transmural spread, so a transmural gradient alone
+        // cannot reverse the repolarization order.  Shortening APD in
+        // proportion to activation time makes the last tissue to depolarize
+        // the first to repolarize — which is what real ventricles do, and what
+        // makes the T wave point the same way as the QRS.
+        if (this.lat) rc *= 1 + P.apdGradLAT * this.lat[i];
+      }
+      this.rec[i] = rc;
+    }
+    this.D.set(this.baseD);
+    if (this.avBlock) this.setAvBlock(true);
+  }
+
+  cellsOf(code) { return this.idx.filter(i => this.reg[i] === code); }
+
+  cellsNear(cx, cy, r, codes) {
+    const out = [], r2 = r * r;
+    for (const i of this.idx) {
+      if (codes && !codes.includes(this.reg[i])) continue;
+      const dx = nx(i % GW) - cx, dy = ny((i / GW) | 0) - cy;
+      if (dx*dx + dy*dy <= r2) out.push(i);
+    }
+    return Int32Array.from(out);
+  }
+
+  setAvBlock(on) {
+    this.avBlock = on;
+    const f = on ? 0.0 : 1.0;
+    for (const i of this.cells.avn) this.D[i] = this.baseD[i] * f;
+    if (on) this.sinceEscape = 0;
+  }
+
+  stim(cells, steps = 3) { this.stims.push({ cells, left: steps }); }
+
+  // ── one explicit Euler step ──────────────────────────────────────────────
+  step() {
+    const { u, v, un, vn, D, eps, rec, tis, idx } = this;
+    const dt = P.dt, dscale = P.dscale;
+    for (let n = 0; n < idx.length; n++) {
+      const i = idx[n];
+      const x = i % GW;
+      const uc = u[i], vc = v[i], dc = D[i];
+
+      // no-flux Laplacian: absent neighbours simply contribute nothing
+      let lap = 0;
+      if (x > 0        && tis[i-1])  lap += (dc + D[i-1])  * 0.5 * (u[i-1]  - uc);
+      if (x < GW-1     && tis[i+1])  lap += (dc + D[i+1])  * 0.5 * (u[i+1]  - uc);
+      if (i >= GW      && tis[i-GW]) lap += (dc + D[i-GW]) * 0.5 * (u[i-GW] - uc);
+      if (i < GN-GW    && tis[i+GW]) lap += (dc + D[i+GW]) * 0.5 * (u[i+GW] - uc);
+
+      const react = -AP_K * uc * (uc - AP_A) * (uc - 1) - uc * vc;
+      let u2 = uc + dt * (lap * dscale + react);
+      const g = rec[i] * (eps[i] + MU1 * vc / (MU2 + uc));
+      let v2 = vc + dt * g * (-vc - AP_K * uc * (uc - AP_A - 1));
+
+      // guard rails: the explicit scheme is stable in this regime, but a stray
+      // NaN would silently poison the whole field
+      if (!(u2 > -0.5)) u2 = u2 > 0 ? u2 : 0;
+      if (u2 > 1.6) u2 = 1.6;
+      if (!(v2 > -0.1)) v2 = 0;
+      if (v2 > 4) v2 = 4;
+
+      un[i] = u2; vn[i] = v2;
+    }
+    this.u = un; this.un = u;
+    this.v = vn; this.vn = v;
+
+    // apply active stimuli
+    for (let s = this.stims.length - 1; s >= 0; s--) {
+      const st = this.stims[s];
+      for (const i of st.cells) this.u[i] = 1.0;
+      if (--st.left <= 0) this.stims.splice(s, 1);
+    }
+
+    this.timeMs += msPerStep();
+    this.stepCount++;
+
+    // pacing
+    const period = 60000 / this.bpm;
+    this.sinceSinus += msPerStep();
+    if (this.sinceSinus >= period) { this.sinceSinus = 0; this.stim(this.cells.sa, 4); }
+
+    if (this.avBlock) {
+      this.sinceEscape += msPerStep();
+      if (this.sinceEscape >= 60000 / 38) { this.sinceEscape = 0; this.stim(this.cells.his, 4); }
+    }
+
+    if (this.stepCount % ECG_EVERY === 0) { this.sampleEcg(); this.tickIntervals(); }
+  }
+
+  // Intervals taken from the tissue rather than from the waveform.  PR, QRS and
+  // QT are *defined* by activation and recovery timing, and reading them
+  // straight off the field is both exact and immune to the morphology
+  // ambiguities that make waveform callipers unreliable in odd rhythms.
+  markBeat(t) {
+    const last = this.beats[this.beats.length - 1];
+    if (last !== undefined && t - last < 150) return;
+    this.beats.push(t);
+    if (this.beats.length > 40) this.beats.shift();
+  }
+
+  tickIntervals() {
+    const t = this.timeMs;
+    let aOn = 0, vOn = 0;
+    const A = this.cells.atria, V = this.cells.vmass;
+    for (let k = 0; k < A.length; k += 2) if (this.u[A[k]] > 0.5) aOn++;
+    for (let k = 0; k < V.length; k += 2) if (this.u[V[k]] > 0.5) vOn++;
+    const aFrac = aOn / (A.length / 2), vFrac = vOn / (V.length / 2);
+
+    switch (this._bs) {
+      case 'idle':
+        if (aFrac > 0.03) { this._bs = 'atrial'; this._tP0 = t; }
+        else if (vFrac > 0.02) { this._bs = 'vent'; this._tP0 = NaN; this._tV0 = t; this.markBeat(t); }
+        break;
+      case 'atrial':
+        if (vFrac > 0.02) { this._bs = 'vent'; this._tV0 = t; this.markBeat(t); }
+        else if (aFrac < 0.02 && t - this._tP0 > 900) this._bs = 'idle';
+        break;
+      case 'vent':
+        if (vFrac > 0.97) { this._bs = 'repol'; this._tVend = t; this.disorg = 0; }
+        else if (t - this._tV0 > 900) {                     // never completed as one wave
+          this._bs = 'idle'; this.disorg++;
+          this.iv = { pr: null, qrs: null, qt: null };
+        }
+        break;
+      case 'repol':
+        if (vFrac < 0.02) {
+          this.iv = {
+            pr:  isNaN(this._tP0) ? null : Math.round(this._tV0 - this._tP0),
+            qrs: Math.round(this._tVend - this._tV0),
+            qt:  Math.round(t - this._tV0),
+          };
+          this._bs = 'idle';
+        } else if (t - this._tVend > 1200) this._bs = 'idle';
+        break;
+    }
+  }
+
+  // ── pseudo-ECG ───────────────────────────────────────────────────────────
+  // φ(r) = −∫ ∇u · ∇(1/|r−r'|) dA.  Sampling every third tissue cell is plenty
+  // and keeps this cheap enough to run every frame.
+  sampleEcg() {
+    const { u, tis, idx } = this;
+    const ex = 1.45, ey = 1.55;   // virtual electrode, down and to the right
+    let phi = 0;
+    for (let n = 0; n < idx.length; n += 3) {
+      const i = idx[n], x = i % GW, y = (i / GW) | 0;
+      if (x < 1 || x > GW-2 || y < 1 || y > GH-2) continue;
+      const gx = ((tis[i+1] ? u[i+1] : u[i]) - (tis[i-1] ? u[i-1] : u[i])) * 0.5;
+      const gy = ((tis[i+GW] ? u[i+GW] : u[i]) - (tis[i-GW] ? u[i-GW] : u[i])) * 0.5;
+      if (gx === 0 && gy === 0) continue;
+      const rx = ex - nx(x), ry = ey - ny(y);
+      const r2 = rx*rx + ry*ry, r = Math.sqrt(r2);
+      phi += (gx * rx + gy * ry) / (r * r2);
+    }
+    // Sign convention: negated so the lead-II axis gives an upright QRS,
+  // and scaled so a healthy QRS peaks near 1.0.
+  phi *= -0.08;
+    this.ecg.push(phi);
+    this.ecgT.push(this.timeMs);
+    if (this.ecg.length > 14000) { this.ecg.splice(0, 4000); this.ecgT.splice(0, 4000); }
+  }
+
+  rate() {
+    const b = this.beats;
+    if (b.length < 3) return null;
+    const rr = [];
+    for (let i = Math.max(1, b.length - 8); i < b.length; i++) rr.push(b[i] - b[i-1]);
+    rr.sort((p, q) => p - q);
+    const med = rr[rr.length >> 1];
+    return med > 0 ? Math.round(60000 / med) : null;
+  }
+
+  // ── interventions ────────────────────────────────────────────────────────
+  reset() {
+    this.u.fill(0); this.v.fill(0); this.un.fill(0); this.vn.fill(0);
+    this.stims.length = 0;
+    this.beats.length = 0; this.ecg.length = 0; this.ecgT.length = 0;
+    this.timeMs = 0; this.sinceSinus = 1e9; this.stepCount = 0;
+    this.reentry = false; this.disorg = 0; this.setSubstrate(1.0);
+    this.iv = { pr: null, qrs: null, qt: null }; this._bs = 'idle';
+  }
+
+  // Reentry needs somewhere to go.  With a healthy action potential the
+  // wavelength (CV × refractory period) is longer than the ventricle itself, so
+  // a rotor runs out of excitable tissue and dies — which is exactly why a
+  // normal heart resists fibrillation.  This shortens the refractory period
+  // first, the way ischaemia does, and then seeds the rotor: substrate, then
+  // trigger.  Both are cleared by defibrillating.
+  setSubstrate(f) { this.substrate = f; this.retune(); }
+
+  // Seed a phase singularity directly: an excited half-plane butted against a
+  // refractory quadrant.  Far more reliable than trying to land an S2 in the
+  // vulnerable window by timing alone, and it is the same end state.
+  induceReentry() {
+    this.setSubstrate(P.vfSubstrate);
+    const cx = 0.60, cy = 0.68;
+    for (const i of this.cells.vent) {
+      const x = nx(i % GW), y = ny((i / GW) | 0);
+      this.u[i] = (x < cx && Math.abs(y - cy) < 0.16) ? 1.0 : 0.0;
+      this.v[i] = (y < cy) ? 1.6 : 0.0;
+    }
+    this.reentry = true;
+  }
+
+  defibrillate() {
+    this.stim(this.cells.vent, 10);
+    this.setSubstrate(1.0);
+    this.reentry = false;
+    this.disorg = 0;
+  }
+
+  stimAt(px, py, r = 0.035) {
+    const cells = this.cellsNear(px, py, r, null);
+    if (cells.length) this.stim(cells, 4);
+    return cells.length;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  3. RENDERING
+// ═══════════════════════════════════════════════════════════════════════════
+
+const BASE = {                       // resting colour of each region
+  [ATRIAL]: [58, 34, 40],
+  [SAN]:    [96, 78, 40],
+  [AVN]:    [92, 70, 38],
+  [PURK]:   [86, 76, 46],
+  [BACH]:   [76, 60, 44],
+  [VENT]:   [70, 40, 46],
+  [INERT]:  [30, 34, 44],
+};
+
+const heartCv = document.getElementById('heart');
+const hctx = heartCv.getContext('2d');
+const off = document.createElement('canvas');
+off.width = GW; off.height = GH;
+const octx = off.getContext('2d');
+const img = octx.createImageData(GW, GH);
+
+// give the canvas the grid's aspect ratio
+heartCv.height = Math.round(heartCv.width * GH / GW);
+
+const show = { arrows: true, labels: true, refractory: true };
+
+function drawField(h) {
+  const d = img.data, { u, v, reg, blood } = h;
+  for (let i = 0; i < GN; i++) {
+    const r = reg[i], o = i << 2;
+    if (r === EMPTY) {
+      // chamber blood pools, so the cavities read as chambers rather than holes
+      if (blood[i]) { d[o] = 26; d[o+1] = 12; d[o+2] = 18; d[o+3] = 255; }
+      else { d[o] = 0; d[o+1] = 0; d[o+2] = 0; d[o+3] = 0; }
+      continue;
+    }
+    const b = BASE[r];
+    let R = b[0], G = b[1], B = b[2];
+
+    if (r !== INERT) {
+      // refractory tissue reads violet — this is the visual that explains why a
+      // rotor can exist at all
+      if (show.refractory) {
+        const ref = Math.min(1, v[i] / 2.0);
+        if (ref > 0.01) { R += ref * 46; G += ref * 30; B += ref * 118; }
+      }
+      // excitation: orange → white as u approaches 1
+      const e = u[i];
+      if (e > 0.02) {
+        const t = Math.min(1, Math.pow(e, 0.65));
+        R += t * (255 - R) * 0.98;
+        G += t * (150 - G) * 0.92;
+        B += t * (70  - B) * 0.72;
+        if (t > 0.75) { const w = (t - 0.75) * 4; G += w * 80; B += w * 130; }
+      }
+    }
+    d[o]   = R > 255 ? 255 : R;
+    d[o+1] = G > 255 ? 255 : G;
+    d[o+2] = B > 255 ? 255 : B;
+    d[o+3] = 255;
+  }
+  octx.putImageData(img, 0, 0);
+
+  const W = heartCv.width, H = heartCv.height;
+  hctx.clearRect(0, 0, W, H);
+  drawVessels();
+
+  // A slight blur hides the grid staircase along the tissue edge; the crisp
+  // vector outlines drawn afterwards are what define the silhouette.
+  hctx.imageSmoothingEnabled = true;
+  hctx.imageSmoothingQuality = 'high';
+  hctx.filter = 'blur(' + (W / 420).toFixed(2) + 'px)';
+  hctx.drawImage(off, 0, 0, W, H);
+  hctx.filter = 'none';
+}
+
+// path helper: a closed smoothed outline in canvas pixels
+function pathOf(name) {
+  const W = heartCv.width, H = heartCv.height, c = CURVE[name], p = new Path2D();
+  p.moveTo(c[0][0] * W, c[0][1] * H);
+  for (let i = 1; i < c.length; i++) p.lineTo(c[i][0] * W, c[i][1] * H);
+  p.closePath();
+  return p;
+}
+
+// Aorta, pulmonary trunk and the cavae: vector only, drawn behind the muscle.
+function drawVessels() {
+  const W = heartCv.width, H = heartCv.height;
+  hctx.lineCap = 'round';
+  hctx.lineJoin = 'round';
+  for (const v of VESSELS) {
+    hctx.beginPath();
+    hctx.moveTo(v.pts[0][0] * W, v.pts[0][1] * H);
+    for (let i = 1; i < v.pts.length; i++) hctx.lineTo(v.pts[i][0] * W, v.pts[i][1] * H);
+    hctx.lineWidth = v.w * W;
+    hctx.strokeStyle = '#1e2531';
+    hctx.stroke();
+    hctx.lineWidth = Math.max(1, v.w * W - 3);
+    hctx.strokeStyle = '#262f3e';
+    hctx.stroke();
+  }
+}
+
+// crisp anatomical edges on top of the soft field
+function drawOutlines() {
+  hctx.lineWidth = Math.max(1, heartCv.width / 500);
+  hctx.strokeStyle = 'rgba(226,238,255,0.22)';
+  for (const k of ['ventricles', 'ra', 'la']) hctx.stroke(pathOf(k));
+  hctx.strokeStyle = 'rgba(226,238,255,0.13)';
+  for (const k of ['lvCavity', 'rvCavity', 'raCavity', 'laCavity']) hctx.stroke(pathOf(k));
+}
+
+// −∇u is the direction the front is moving.  Gate on being *in* a front so the
+// arrows appear on the wave and nowhere else.
+function drawArrows(h) {
+  const W = heartCv.width, H = heartCv.height;
+  const sx = W / GW, sy = H / GH, STEP = 9;
+  const { u, tis } = h;
+  hctx.lineWidth = 1.5;
+  hctx.lineCap = 'round';
+  for (let y = STEP; y < GH - STEP; y += STEP) {
+    for (let x = STEP; x < GW - STEP; x += STEP) {
+      const i = y * GW + x;
+      if (!tis[i]) continue;
+      const uc = u[i];
+      if (uc < 0.12 || uc > 0.88) continue;
+      const gx = ((tis[i+1] ? u[i+1] : uc) - (tis[i-1] ? u[i-1] : uc)) * 0.5;
+      const gy = ((tis[i+GW] ? u[i+GW] : uc) - (tis[i-GW] ? u[i-GW] : uc)) * 0.5;
+      const mag = Math.hypot(gx, gy);
+      if (mag < 0.035) continue;
+      const dx = -gx / mag, dy = -gy / mag;
+      const alpha = Math.min(0.95, 0.25 + mag * 3.2);
+      const cxp = (x + 0.5) * sx, cyp = (y + 0.5) * sy;
+      const L = STEP * sx * 0.62;
+      const ax = cxp - dx * L * 0.5, ay = cyp - dy * L * 0.5;
+      const bx = cxp + dx * L * 0.5, by = cyp + dy * L * 0.5;
+      hctx.strokeStyle = `rgba(150,225,255,${alpha})`;
+      hctx.beginPath();
+      hctx.moveTo(ax, ay); hctx.lineTo(bx, by);
+      // head
+      const hl = L * 0.42, a1 = Math.atan2(dy, dx);
+      hctx.moveTo(bx, by);
+      hctx.lineTo(bx - hl * Math.cos(a1 - 0.42), by - hl * Math.sin(a1 - 0.42));
+      hctx.moveTo(bx, by);
+      hctx.lineTo(bx - hl * Math.cos(a1 + 0.42), by - hl * Math.sin(a1 + 0.42));
+      hctx.stroke();
+    }
+  }
+}
+
+const LABELS = [
+  { t: 'SA node',    x: 0.228, y: 0.262, lx: 0.040, ly: 0.192, key: true },
+  { t: 'RA',         x: 0.290, y: 0.320, lx: 0.276, ly: 0.320 },
+  { t: 'LA',         x: 0.660, y: 0.320, lx: 0.646, ly: 0.320 },
+  { t: 'AV node',    x: 0.458, y: 0.455, lx: 0.140, ly: 0.470, key: true },
+  { t: 'His bundle', x: 0.494, y: 0.556, lx: 0.930, ly: 0.520, key: true },
+  { t: 'RV',         x: 0.345, y: 0.660, lx: 0.332, ly: 0.660 },
+  { t: 'LV',         x: 0.648, y: 0.670, lx: 0.634, ly: 0.670 },
+  { t: 'Purkinje',   x: 0.600, y: 0.790, lx: 0.930, ly: 0.850, key: true },
+  { t: 'apex',       x: 0.585, y: 0.940, lx: 0.330, ly: 0.952 },
+];
+
+function drawLabels() {
+  const W = heartCv.width, H = heartCv.height;
+  hctx.font = '500 11.5px ui-sans-serif,system-ui,sans-serif';
+  hctx.textBaseline = 'middle';
+  for (const l of LABELS) {
+    const tx = l.lx * W, ty = l.ly * H;
+    if (l.key) {
+      hctx.strokeStyle = 'rgba(224,185,92,0.45)';
+      hctx.lineWidth = 1;
+      hctx.beginPath();
+      hctx.moveTo(tx + (l.lx < l.x ? 4 : -4), ty);
+      hctx.lineTo(l.x * W, l.y * H);
+      hctx.stroke();
+    }
+    hctx.fillStyle = l.key ? 'rgba(238,217,164,0.92)' : 'rgba(190,205,225,0.62)';
+    hctx.textAlign = l.lx < 0.5 ? 'left' : 'right';
+    const pad = l.lx < 0.5 ? 0 : 0;
+    hctx.fillText(l.t, tx + pad, ty);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  4. ECG STRIP
+// ═══════════════════════════════════════════════════════════════════════════
+
+const ecgCv = document.getElementById('ecg');
+const ectx = ecgCv.getContext('2d');
+const STRIP_MS = 6000;
+
+function drawEcg(h) {
+  const W = ecgCv.width, H = ecgCv.height;
+  ectx.fillStyle = '#0a0d12';
+  ectx.fillRect(0, 0, W, H);
+
+  // ECG graph paper: 25 mm/s, so one large box = 200 ms
+  const big = W / (STRIP_MS / 200);
+  ectx.strokeStyle = 'rgba(255,90,90,0.075)';
+  ectx.lineWidth = 1;
+  ectx.beginPath();
+  for (let x = 0; x <= W; x += big / 5) { ectx.moveTo(x, 0); ectx.lineTo(x, H); }
+  for (let y = 0; y <= H; y += big / 5) { ectx.moveTo(0, y); ectx.lineTo(W, y); }
+  ectx.stroke();
+  ectx.strokeStyle = 'rgba(255,90,90,0.19)';
+  ectx.beginPath();
+  for (let x = 0; x <= W; x += big) { ectx.moveTo(x, 0); ectx.lineTo(x, H); }
+  for (let y = 0; y <= H; y += big) { ectx.moveTo(0, y); ectx.lineTo(W, y); }
+  ectx.stroke();
+
+  const n = h.ecg.length;
+  if (n < 2) return;
+
+  // autoscale off a recent window so the trace fills the strip in every rhythm
+  let peak = 0.05;
+  for (let i = Math.max(0, n - 3000); i < n; i++) {
+    const a = Math.abs(h.ecg[i]); if (a > peak) peak = a;
+  }
+  const gain = (H * 0.34) / peak;
+  const mid = H * 0.56;
+  const t1 = h.timeMs, t0 = t1 - STRIP_MS;
+
+  ectx.strokeStyle = '#3ddc84';
+  ectx.lineWidth = 1.7;
+  ectx.lineJoin = 'round';
+  ectx.shadowColor = 'rgba(61,220,132,0.45)';
+  ectx.shadowBlur = 5;
+  ectx.beginPath();
+  let started = false;
+  for (let i = 0; i < n; i++) {
+    const t = h.ecgT[i];
+    if (t < t0) continue;
+    const x = ((t - t0) / STRIP_MS) * W;
+    const y = mid - h.ecg[i] * gain;
+    if (!started) { ectx.moveTo(x, y); started = true; } else ectx.lineTo(x, y);
+  }
+  ectx.stroke();
+  ectx.shadowBlur = 0;
+
+  // leading edge
+  if (started) {
+    const x = W - 1;
+    ectx.fillStyle = 'rgba(61,220,132,0.9)';
+    ectx.fillRect(x - 2, 0, 3, H);
+  }
+
+  // beat ticks
+  ectx.fillStyle = 'rgba(224,185,92,0.75)';
+  for (const b of h.beats) {
+    if (b < t0) continue;
+    const x = ((b - t0) / STRIP_MS) * W;
+    ectx.fillRect(x - 0.5, H - 12, 1.5, 8);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  5. UI + LOOP
+// ═══════════════════════════════════════════════════════════════════════════
+
+const heart = new Heart();
+let running = true, speed = 0.5;
+
+const $ = id => document.getElementById(id);
+
+$('btnPlay').onclick = () => {
+  running = !running;
+  $('btnPlay').textContent = running ? 'Pause' : 'Play';
+  $('btnPlay').classList.toggle('on', running);
+};
+$('btnReset').onclick = () => {
+  heart.reset();
+  heart.setAvBlock(false);
+  $('btnBlock').classList.remove('on');
+};
+$('bpm').oninput = e => { heart.bpm = +e.target.value; $('bpmVal').textContent = e.target.value; };
+$('spd').oninput = e => { speed = +e.target.value; $('spdVal').textContent = (+e.target.value).toFixed(2); };
+
+$('btnBlock').onclick = () => {
+  heart.setAvBlock(!heart.avBlock);
+  $('btnBlock').classList.toggle('on', heart.avBlock);
+};
+$('btnReentry').onclick = () => heart.induceReentry();
+$('btnDefib').onclick = () => heart.defibrillate();
+
+const tg = (id, key) => $(id).onclick = () => {
+  show[key] = !show[key];
+  $(id).classList.toggle('on', show[key]);
+};
+tg('tgArrows', 'arrows');
+tg('tgLabels', 'labels');
+tg('tgRefr', 'refractory');
+
+heartCv.addEventListener('click', e => {
+  const r = heartCv.getBoundingClientRect();
+  heart.stimAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+});
+
+function rhythmLabel(h, rate) {
+  // `disorg` counts beats where the ventricle started depolarizing but never
+  // finished as one wave — the signature of a rotor chewing through tissue
+  // faster than it can recover.
+  if (h.disorg >= 2) return { t: 'Ventricular fibrillation', bad: true };
+  if (h.avBlock) return { t: 'Complete heart block', bad: true };
+  if (rate === null) return { t: '—', bad: false };
+  if (h.reentry && rate > 120) return { t: 'Ventricular tachycardia', bad: true };
+  if (rate > 100) return { t: 'Sinus tachycardia', bad: false };
+  if (rate < 60) return { t: 'Sinus bradycardia', bad: false };
+  return { t: 'Normal sinus rhythm', bad: false };
+}
+
+let lastUi = 0;
+function frame(ts) {
+  if (running) {
+    // integrate one display frame's worth of simulated time
+    const steps = Math.max(1, Math.round(16.7 * speed / msPerStep()));
+    for (let s = 0; s < steps; s++) heart.step();
+  }
+
+  drawField(heart);
+  drawOutlines();
+  if (show.arrows) drawArrows(heart);
+  if (show.labels) drawLabels();
+  drawEcg(heart);
+
+  if (ts - lastUi > 250) {
+    lastUi = ts;
+    // During fibrillation there is no beat to time, so the state machine's
+    // fallback timings are meaningless — show nothing rather than a stale number.
+    const fib = heart.disorg >= 2;
+    const rate = fib ? null : heart.rate();
+    const m = heart.iv;
+    const rl = rhythmLabel(heart, rate);
+    $('hr').textContent = rate === null ? '—' : rate;
+    $('pr').textContent = m.pr === null ? '—' : m.pr;
+    $('qrs').textContent = m.qrs === null ? '—' : m.qrs;
+    $('qt').textContent = m.qt === null ? '—' : m.qt;
+    $('rhythm').textContent = rl.t;
+    $('rhythm').classList.toggle('bad', rl.bad);
+    $('clock').textContent = (heart.timeMs / 1000).toFixed(1) + ' s';
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// exposed for headless verification (see README)
+window.__sim = { heart, GW, GH, P, REGION, msPerStep,
+  regions: { EMPTY, ATRIAL, SAN, AVN, PURK, VENT, INERT },
+  run(ms) { const n = Math.round(ms / msPerStep()); for (let i = 0; i < n; i++) heart.step(); } };
+</script>
+</body>
+</html>

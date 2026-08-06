@@ -1,19 +1,17 @@
 # Cardiac Excitation Simulator
 
 An excitable-media simulation of the heart's electrical activity, running on an
-anatomical conduction system, with propagation vectors, the net
-heart vector, and three limb leads derived from that vector.
+anatomical conduction system, with three views side by side — the beating myocardium, the heart vector, and a
+single labelled ECG beat you can step through frame by frame.
 
 Open `index.html` in a browser. There is no build step and no dependencies.
 
 It runs deliberately slower than real time (the speed slider starts at 0.3×) —
 the point is to watch the wave move.
 
-<p align="center"><img src="shots/03-qrs.png" width="520" alt="mid-QRS: the wavefront sweeping from the septum toward the apex"></p>
+<p align="center"><img src="shots/trio.png" width="900" alt="myocardium, heart vector, and labelled single-beat ECG side by side, frozen mid-QRS"></p>
 
-<p align="center"><img src="shots/ecg-sinus.png" width="760" alt="three limb leads derived from one vector"></p>
-
-<p align="center"><img src="shots/vcg.png" width="330" alt="vectorcardiogram loop against the hexaxial reference"></p>
+<p align="center"><img src="shots/beat.png" width="520" alt="one beat with P, Q, R, S, T and PR/QRS/ST intervals labelled on ECG graph paper"></p>
 
 ## What it is
 
@@ -55,12 +53,37 @@ right heart is on the viewer's left and the apex points down and to the right.
 The mask is verified by flood fill: every tissue cell is reachable from the SA
 node, and with the AV node removed, exactly zero ventricular cells are.
 
-## The overlays
+## The three views
+
+They sit side by side and always show the *same instant*, so an impulse can be
+followed from tissue → vector → trace and back.
+
+1. **Myocardium** — the wave of depolarization crossing the heart, with the
+   conduction system, blood-filled chambers (right heart blue, left heart red),
+   and the great vessels. The gold arrow is the net heart vector; the dashed line
+   is the selected lead's axis through the heart.
+2. **Heart vector** — the vectorcardiogram, the path the vector tip traces over
+   one beat, on the hexaxial reference. Live magnitude, angle, and the projection
+   onto the current lead are read out beneath it.
+3. **One beat** — a single cardiac cycle on ECG graph paper, with **P, Q, R, S,
+   T** and the **P–R, QRS, S–T** intervals labelled, exactly as in a textbook.
+
+**Step through a beat.** Drag the scrubber (or the ◀ ▶ buttons) under the ECG and
+the whole thing freezes: the trace grows a cursor, and the myocardium and the
+vector **rewind with it**, frame by frame. Park the cursor on the R wave and the
+ventricles are lit and the arrow points at the apex; slide back to the P wave and
+only the atria are active. This is the tool for attributing each bump on the
+trace to what the heart is doing.
+
+The scrolling three-lead strip at the bottom keeps running underneath, for the
+rhythm-level view.
+
+## Where the ECG comes from
 
 Every wavefront is a little current dipole pointing the way it travels. Sum them
 over the tissue and you get **one vector**, and the deflection in any lead is
-just that vector projected onto the lead's axis. The whole ECG comes from this,
-and the overlays are built to make the link visible rather than assert it.
+just that vector projected onto the lead's axis — which is why one heart produces
+three different-looking limb leads at once.
 
 **Propagation vectors** (blue) point along `−∇u` — the direction each patch of
 wavefront is travelling. They appear only on live fronts, and during reentry
@@ -76,9 +99,8 @@ the QRS and the green bar grow and shrink with the R wave.
 single vector, Einthoven's law (II = I + III) holds exactly — verified to
 0.0000 — and the mean QRS axis of ~60° is why lead II is the tallest.
 
-**The vector loop** is the vectorcardiogram: the path traced by the tip of the
-heart vector over one beat. A small loop for the P wave, a large one for the
-QRS, a slower one for the T.
+The propagation vectors, the net dipole and its lead projection, the three limb
+leads, and the vector loop are all different windows onto that one fact.
 
 ## Things to try
 

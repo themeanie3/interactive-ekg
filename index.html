@@ -72,6 +72,12 @@
   .ecg-head .cal { font-size:11px; color:var(--dim2); font-variant-numeric:tabular-nums; }
   #ecg { width:100%; height:auto; display:block; border-radius:8px; background:#0a0d12; }
 
+  .row3 { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; }
+  .row3 button { padding:7px 4px; text-align:center; font-size:11.5px; }
+  #vcg { width:100%; height:auto; display:block; border-radius:10px; background:#0a0d12;
+    border:1px solid var(--line); }
+  .tiny { margin:2px 0 0; font-size:11px; line-height:1.5; color:var(--dim2); }
+
   .legend { display:flex; flex-wrap:wrap; gap:14px; margin-top:14px; font-size:11.5px; color:var(--dim); }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .sw { width:11px; height:11px; border-radius:3px; flex:none; }
@@ -113,8 +119,8 @@
 
       <div class="grp">
         <div class="lbl">Speed</div>
-        <div class="slider-head"><span>playback</span><b><span id="spdVal">0.50</span>×</b></div>
-        <input id="spd" type="range" min="0.1" max="1.0" step="0.05" value="0.5">
+        <div class="slider-head"><span>playback</span><b><span id="spdVal">0.30</span>×</b></div>
+        <input id="spd" type="range" min="0.1" max="1.0" step="0.05" value="0.3">
       </div>
 
       <div class="grp">
@@ -128,9 +134,26 @@
         <div class="lbl">Overlays</div>
         <div class="toggles">
           <button id="tgArrows" class="on"><span class="dot"></span>Propagation vectors</button>
+          <button id="tgDipole" class="on"><span class="dot"></span>Net dipole + lead axis</button>
           <button id="tgLabels" class="on"><span class="dot"></span>Anatomy labels</button>
           <button id="tgRefr"   class="on"><span class="dot"></span>Refractory shading</button>
         </div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">Lead axis</div>
+        <div class="row3">
+          <button id="ldI"  >I · 0°</button>
+          <button id="ldII" class="on">II · 60°</button>
+          <button id="ldIII">III · 120°</button>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">Vector loop</div>
+        <canvas id="vcg" width="520" height="520"></canvas>
+        <p class="tiny">The tip of the heart vector over the last beat. Small loop
+        = P, large loop = QRS, and the trailing loop = T.</p>
       </div>
 
       <div class="grp">
@@ -141,6 +164,7 @@
           <dt>PR</dt><dd><span id="pr">—</span> ms</dd>
           <dt>QRS</dt><dd><span id="qrs">—</span> ms</dd>
           <dt>QT</dt><dd><span id="qt">—</span> ms</dd>
+          <dt>QRS axis</dt><dd><span id="axis">—</span>°</dd>
           <dt>Elapsed</dt><dd id="clock">0.0 s</dd>
         </dl>
       </div>
@@ -149,13 +173,15 @@
 
   <div class="card ecg-card">
     <div class="ecg-head">
-      <h2>Lead II · derived from the field</h2>
+      <h2>Limb leads · one vector, three projections</h2>
       <span class="cal">25 mm/s · 6 s sweep</span>
     </div>
-    <canvas id="ecg" width="1200" height="260"></canvas>
+    <canvas id="ecg" width="1200" height="480"></canvas>
   </div>
 
   <div class="legend">
+    <span><i class="sw" style="background:#e0b95c"></i>net dipole (the heart vector)</span>
+    <span><i class="sw" style="background:#96e1ff"></i>local propagation</span>
     <span><i class="sw" style="background:#ff8a3c"></i>depolarized (excited)</span>
     <span><i class="sw" style="background:#6f5bd6"></i>refractory (cannot re-excite)</span>
     <span><i class="sw" style="background:#3b2b33"></i>resting myocardium</span>
@@ -208,16 +234,24 @@ const AP_K = 8.0, AP_A = 0.15, MU1 = 0.2, MU2 = 0.3;
 // `msPerTU` and `recov` below are fitted by measuring conduction velocity and
 // action-potential duration directly out of the model (see README).
 const P = {
-  dt:      0.03,   // dimensionless time step (CFL: dt · Dmax · 4 < 1)
+  dt:      0.025,  // dimensionless time step (CFL: dt · Dmax · 4 < 1)
   dscale:  1.0,    // global diffusion multiplier
-  msPerTU: 2.478,  // ms per dimensionless time unit  (fitted: CV = 0.5 mm/ms)
-  recov:   0.0849, // global scaling of the recovery rate    (fitted: APD = 300 ms)
+  msPerTU: 2.310,  // ms per dimensionless time unit  (fitted: CV = 0.5 mm/ms)
+  recov:   0.0685, // global scaling of the recovery rate    (fitted: APD = 300 ms)
   apdGradTM:  0.25, // endo→epi APD shortening
-  apdGradLAT: 1.50, // (see retune)
+  apdGradLAT: 0.80, // (see retune)
   vfSubstrate: 2.20, // late-activated tissue repolarizes sooner → upright T wave
 };
 const msPerStep = () => P.dt * P.msPerTU;
-const ECG_EVERY = 8;                      // ECG sample every N steps (~1 kHz)
+const DIPOLE_GAIN = 0.055;   // scales the dipole so a healthy lead-II R ≈ 1.0
+const ECG_LP = 0.15;         // one-pole low-pass, ≈40 Hz monitor bandwidth
+// The heart sits obliquely in the chest, but it is drawn upright here.  The
+// limb-lead axes are defined by the *body*, so the dipole is rotated by this
+// much when projecting onto them — the difference between the drawing frame and
+// the frontal plane.  Without it the mean QRS axis reads ~88° (vertical) and
+// lead I comes out nearly flat.
+const BODY_TILT = -28;
+const ECG_EVERY = 12;                     // ECG sample every N steps (~1 kHz)
 
 // per-region diffusion and recovery rate.  ε₀ sets action-potential duration
 // (bigger ε₀ → shorter AP); D sets conduction velocity (CV ∝ √D).
@@ -225,10 +259,13 @@ const ECG_EVERY = 8;                      // ECG sample every N steps (~1 kHz)
 // potential duration (APD ∝ 1/rec).  ε₀ alone is a weak lever here, because the
 // μ₁·v term dominates g during the plateau.
 const REGION = {
-  [ATRIAL]: { D: 2.40, eps: 0.0090, rec: 1.85 },  // short AP — atria repolarize early
-  [SAN]:    { D: 2.40, eps: 0.0090, rec: 1.85 },  // pacemaker, driven by the pacing timer
-  [BACH]:   { D: 3.20, eps: 0.0090, rec: 1.85 },  // Bachmann's bundle — fast interatrial tract
-  [AVN]:    { D: 0.300, eps: 0.0090, rec: 1.60 }, // decremental — this is the PR segment
+  [ATRIAL]: { D: 5.50, eps: 0.0090, rec: 3.00 },  // short AP (~180 ms) — atrial repolarization
+                                                  // then hides inside the QRS, as it does in life
+  [SAN]:    { D: 5.50, eps: 0.0090, rec: 3.00 },  // pacemaker, driven by the pacing timer
+  [BACH]:   { D: 6.00, eps: 0.0090, rec: 3.00 },  // Bachmann's bundle — fast interatrial tract
+  [AVN]:    { D: 0.115, eps: 0.0090, rec: 2.55 }, // decremental — this is the PR segment;
+                                                  // `rec` sets how fast it recovers, and so the
+                                                  // rate at which it drops to 2:1 conduction
   [PURK]:   { D: 6.00, eps: 0.0020, rec: 0.90 },  // His-Purkinje: fast, and the longest AP
   [VENT]:   { D: 1.00, eps: 0.0030, rec: 1.00 },  // working ventricular myocardium
 };
@@ -466,7 +503,6 @@ function buildAnatomy() {
   const lvSkin = dilate(lvCav, 3), rvSkin = dilate(rvCav, 3);
   for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
     const i = y * GW + x;
-    if (ny(y) < 0.55) continue;
     if ((lvSkin[i] && !lvCav[i]) || (rvSkin[i] && !rvCav[i])) endo[i] = 1;
   }
   paint(endo, PURK, [VENT]);
@@ -505,6 +541,12 @@ class Heart {
       list.push(i);
     }
     this.idx = Int32Array.from(list);
+    // Only working myocardium contributes to the surface ECG.  The specialized
+    // conduction tissue is well under 1% of the muscle mass, which is exactly
+    // why a His deflection needs an intracardiac catheter and never shows up
+    // between the P wave and the QRS on a surface tracing.
+    this.ecgIdx = Int32Array.from(list.filter(i =>
+      this.reg[i] === VENT || this.reg[i] === ATRIAL || this.reg[i] === BACH));
     this.baseD = new Float32Array(GN);
     this.tm = this.transmural();
     this.lat = null;
@@ -513,6 +555,7 @@ class Heart {
 
     // beat-interval state machine (see tickIntervals)
     this.iv = { pr: null, qrs: null, qt: null };
+    this.axis = null;
     this._bs = 'idle'; this.disorg = 0;
     this._tP0 = 0; this._tV0 = 0; this._tVend = 0;
 
@@ -532,7 +575,8 @@ class Heart {
     this.bpm = 72;
     this.avBlock = false;
 
-    this.ecg = [];           // rolling pseudo-ECG samples
+    this.hx = [];            // rolling net-dipole history (x, y)
+    this.hy = [];
     this.ecgT = [];
     this.stepCount = 0;
     this.beats = [];         // detected R-peak times (ms)
@@ -620,7 +664,7 @@ class Heart {
 
     this.u.set(saveU); this.v.set(saveV);
     this.timeMs = saveT; this.stims = saveStims;
-    this.stepCount = 0; this.ecg.length = 0; this.ecgT.length = 0; this.beats.length = 0;
+    this.stepCount = 0; this.hx.length = 0; this.hy.length = 0; this.ecgT.length = 0; this.beats.length = 0;
     return out;
   }
 
@@ -651,6 +695,26 @@ class Heart {
     }
     this.D.set(this.baseD);
     if (this.avBlock) this.setAvBlock(true);
+    this.buildStencil();
+  }
+
+  // Precomputed diffusion stencil: for each tissue cell, its four neighbours
+  // and the face conductances to them.  Absent neighbours point back at the
+  // cell itself with zero weight, so the inner loop needs no bounds checks and
+  // no branches at all — it is the same no-flux Laplacian, just unrolled.
+  buildStencil() {
+    const K = this.idx.length;
+    this.nb = new Int32Array(K * 4);
+    this.wt = new Float32Array(K * 4);
+    for (let n = 0; n < K; n++) {
+      const i = this.idx[n], x = i % GW, b = n * 4;
+      const cand = [x > 0 ? i-1 : -1, x < GW-1 ? i+1 : -1, i >= GW ? i-GW : -1, i < GN-GW ? i+GW : -1];
+      for (let k = 0; k < 4; k++) {
+        const j = cand[k];
+        if (j >= 0 && this.tis[j]) { this.nb[b+k] = j; this.wt[b+k] = 0.5 * (this.D[i] + this.D[j]); }
+        else { this.nb[b+k] = i; this.wt[b+k] = 0; }
+      }
+    }
   }
 
   cellsOf(code) { return this.idx.filter(i => this.reg[i] === code); }
@@ -669,6 +733,7 @@ class Heart {
     this.avBlock = on;
     const f = on ? 0.0 : 1.0;
     for (const i of this.cells.avn) this.D[i] = this.baseD[i] * f;
+    if (this.nb) this.buildStencil();
     if (on) this.sinceEscape = 0;
   }
 
@@ -676,19 +741,14 @@ class Heart {
 
   // ── one explicit Euler step ──────────────────────────────────────────────
   step() {
-    const { u, v, un, vn, D, eps, rec, tis, idx } = this;
+    const { u, v, un, vn, eps, rec, idx, nb, wt } = this;
     const dt = P.dt, dscale = P.dscale;
     for (let n = 0; n < idx.length; n++) {
-      const i = idx[n];
-      const x = i % GW;
-      const uc = u[i], vc = v[i], dc = D[i];
+      const i = idx[n], b = n << 2;
+      const uc = u[i], vc = v[i];
 
-      // no-flux Laplacian: absent neighbours simply contribute nothing
-      let lap = 0;
-      if (x > 0        && tis[i-1])  lap += (dc + D[i-1])  * 0.5 * (u[i-1]  - uc);
-      if (x < GW-1     && tis[i+1])  lap += (dc + D[i+1])  * 0.5 * (u[i+1]  - uc);
-      if (i >= GW      && tis[i-GW]) lap += (dc + D[i-GW]) * 0.5 * (u[i-GW] - uc);
-      if (i < GN-GW    && tis[i+GW]) lap += (dc + D[i+GW]) * 0.5 * (u[i+GW] - uc);
+      const lap = wt[b]   * (u[nb[b]]   - uc) + wt[b+1] * (u[nb[b+1]] - uc)
+                + wt[b+2] * (u[nb[b+2]] - uc) + wt[b+3] * (u[nb[b+3]] - uc);
 
       const react = -AP_K * uc * (uc - AP_A) * (uc - 1) - uc * vc;
       let u2 = uc + dt * (lap * dscale + react);
@@ -759,7 +819,21 @@ class Heart {
         else if (aFrac < 0.02 && t - this._tP0 > 900) this._bs = 'idle';
         break;
       case 'vent':
-        if (vFrac > 0.97) { this._bs = 'repol'; this._tVend = t; this.disorg = 0; }
+        if (vFrac > 0.97) {
+          this._bs = 'repol'; this._tVend = t; this.disorg = 0;
+          // Mean QRS axis: the dipole summed over ventricular activation, which
+          // is exactly how the axis is defined — the net direction of the beat.
+          let sx = 0, sy = 0;
+          for (let i = this.hx.length - 1; i >= 0; i--) {
+            if (this.ecgT[i] < this._tV0) break;
+            sx += this.hx[i]; sy += this.hy[i];
+          }
+          if (sx || sy) {
+            let a = Math.atan2(sy, sx) * 180 / Math.PI + BODY_TILT;
+            if (a > 180) a -= 360; if (a < -180) a += 360;
+            this.axis = Math.round(a);
+          } else this.axis = null;
+        }
         else if (t - this._tV0 > 900) {                     // never completed as one wave
           this._bs = 'idle'; this.disorg++;
           this.iv = { pr: null, qrs: null, qt: null };
@@ -768,7 +842,10 @@ class Heart {
       case 'repol':
         if (vFrac < 0.02) {
           this.iv = {
-            pr:  isNaN(this._tP0) ? null : Math.round(this._tV0 - this._tP0),
+            // Beyond ~400 ms the atria and ventricles are not actually related
+            // — that is dissociation, not a long PR, so report nothing.
+            pr:  (isNaN(this._tP0) || this._tV0 - this._tP0 > 400)
+                   ? null : Math.round(this._tV0 - this._tP0),
             qrs: Math.round(this._tVend - this._tV0),
             qt:  Math.round(t - this._tV0),
           };
@@ -781,26 +858,54 @@ class Heart {
   // ── pseudo-ECG ───────────────────────────────────────────────────────────
   // φ(r) = −∫ ∇u · ∇(1/|r−r'|) dA.  Sampling every third tissue cell is plenty
   // and keeps this cheap enough to run every frame.
+  // The heart's net dipole — the single vector that the whole ECG comes from.
+  //
+  // Each patch of wavefront is a little current dipole pointing the way it is
+  // travelling; summing them over the tissue gives one resultant vector, and
+  // the deflection in any lead is that vector projected onto the lead's axis.
+  // Computing it this way (rather than integrating 1/r² to a fixed electrode)
+  // means the arrow drawn on the heart is *literally* what draws the trace.
   sampleEcg() {
-    const { u, tis, idx } = this;
-    const ex = 1.45, ey = 1.55;   // virtual electrode, down and to the right
-    let phi = 0;
-    for (let n = 0; n < idx.length; n += 3) {
+    const { u, tis, ecgIdx: idx } = this;
+    let hx = 0, hy = 0;
+    for (let n = 0; n < idx.length; n++) {
       const i = idx[n], x = i % GW, y = (i / GW) | 0;
       if (x < 1 || x > GW-2 || y < 1 || y > GH-2) continue;
-      const gx = ((tis[i+1] ? u[i+1] : u[i]) - (tis[i-1] ? u[i-1] : u[i])) * 0.5;
-      const gy = ((tis[i+GW] ? u[i+GW] : u[i]) - (tis[i-GW] ? u[i-GW] : u[i])) * 0.5;
-      if (gx === 0 && gy === 0) continue;
-      const rx = ex - nx(x), ry = ey - ny(y);
-      const r2 = rx*rx + ry*ry, r = Math.sqrt(r2);
-      phi += (gx * rx + gy * ry) / (r * r2);
+      // −∇u points the way the front is moving, so it is the dipole direction
+      hx -= ((tis[i+1]  ? u[i+1]  : u[i]) - (tis[i-1]  ? u[i-1]  : u[i])) * 0.5;
+      hy -= ((tis[i+GW] ? u[i+GW] : u[i]) - (tis[i-GW] ? u[i-GW] : u[i])) * 0.5;
     }
-    // Sign convention: negated so the lead-II axis gives an upright QRS,
-  // and scaled so a healthy QRS peaks near 1.0.
-  phi *= -0.08;
-    this.ecg.push(phi);
+    hx *= DIPOLE_GAIN; hy *= DIPOLE_GAIN;
+
+    // Real recorders band-limit; without it the trace carries grid quantisation
+    // hash that is bigger than the P wave itself.
+    const a = ECG_LP;
+    this._fx = this._fx === undefined ? hx : this._fx + a * (hx - this._fx);
+    this._fy = this._fy === undefined ? hy : this._fy + a * (hy - this._fy);
+
+    this.hx.push(this._fx);
+    this.hy.push(this._fy);
     this.ecgT.push(this.timeMs);
-    if (this.ecg.length > 14000) { this.ecg.splice(0, 4000); this.ecgT.splice(0, 4000); }
+    if (this.hx.length > 14000) {
+      this.hx.splice(0, 4000); this.hy.splice(0, 4000); this.ecgT.splice(0, 4000);
+    }
+  }
+
+  // Sample `i` of the given lead: the dipole projected onto that lead's axis.
+  lead(i, deg) {
+    const r = (deg - BODY_TILT) * Math.PI / 180;
+    return this.hx[i] * Math.cos(r) + this.hy[i] * Math.sin(r);
+  }
+
+  // the dipole expressed in body coordinates, for the vector loop
+  body(i) {
+    const t = BODY_TILT * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t);
+    return { x: this.hx[i] * c - this.hy[i] * sn, y: this.hx[i] * sn + this.hy[i] * c };
+  }
+
+  dipole() {
+    const n = this.hx.length;
+    return n ? { x: this.hx[n-1], y: this.hy[n-1] } : { x: 0, y: 0 };
   }
 
   rate() {
@@ -817,10 +922,11 @@ class Heart {
   reset() {
     this.u.fill(0); this.v.fill(0); this.un.fill(0); this.vn.fill(0);
     this.stims.length = 0;
-    this.beats.length = 0; this.ecg.length = 0; this.ecgT.length = 0;
+    this.beats.length = 0; this.hx.length = 0; this.hy.length = 0; this.ecgT.length = 0;
+    this._fx = undefined; this._fy = undefined;
     this.timeMs = 0; this.sinceSinus = 1e9; this.stepCount = 0;
     this.reentry = false; this.disorg = 0; this.setSubstrate(1.0);
-    this.iv = { pr: null, qrs: null, qt: null }; this._bs = 'idle';
+    this.iv = { pr: null, qrs: null, qt: null }; this.axis = null; this._bs = 'idle';
   }
 
   // Reentry needs somewhere to go.  With a healthy action potential the
@@ -883,7 +989,7 @@ const img = octx.createImageData(GW, GH);
 // give the canvas the grid's aspect ratio
 heartCv.height = Math.round(heartCv.width * GH / GW);
 
-const show = { arrows: true, labels: true, refractory: true };
+const show = { arrows: true, labels: true, refractory: true, dipole: true };
 
 function drawField(h) {
   const d = img.data, { u, v, reg, blood } = h;
@@ -1048,70 +1154,273 @@ function drawLabels() {
 
 const ecgCv = document.getElementById('ecg');
 const ectx = ecgCv.getContext('2d');
+const vcgCv = document.getElementById('vcg');
+const vctx = vcgCv.getContext('2d');
 const STRIP_MS = 6000;
 
-function drawEcg(h) {
-  const W = ecgCv.width, H = ecgCv.height;
-  ectx.fillStyle = '#0a0d12';
-  ectx.fillRect(0, 0, W, H);
+// The three limb leads are the *same* dipole read along three different axes.
+// Lead I runs to the patient's left (0°), II down-left toward the left leg
+// (60°), III down-right (120°) — the frontal-plane hexaxial convention, with
+// +x drawn to the viewer's right and +y downward.
+const LEADS = [
+  { name: 'I',   deg: 0   },
+  { name: 'II',  deg: 60  },
+  { name: 'III', deg: 120 },
+];
+let activeLead = 1;
 
-  // ECG graph paper: 25 mm/s, so one large box = 200 ms
-  const big = W / (STRIP_MS / 200);
-  ectx.strokeStyle = 'rgba(255,90,90,0.075)';
-  ectx.lineWidth = 1;
-  ectx.beginPath();
-  for (let x = 0; x <= W; x += big / 5) { ectx.moveTo(x, 0); ectx.lineTo(x, H); }
-  for (let y = 0; y <= H; y += big / 5) { ectx.moveTo(0, y); ectx.lineTo(W, y); }
-  ectx.stroke();
-  ectx.strokeStyle = 'rgba(255,90,90,0.19)';
-  ectx.beginPath();
-  for (let x = 0; x <= W; x += big) { ectx.moveTo(x, 0); ectx.lineTo(x, H); }
-  for (let y = 0; y <= H; y += big) { ectx.moveTo(0, y); ectx.lineTo(W, y); }
-  ectx.stroke();
-
-  const n = h.ecg.length;
-  if (n < 2) return;
-
-  // autoscale off a recent window so the trace fills the strip in every rhythm
-  let peak = 0.05;
-  for (let i = Math.max(0, n - 3000); i < n; i++) {
-    const a = Math.abs(h.ecg[i]); if (a > peak) peak = a;
+// The graph paper never changes, so it is rasterized once and blitted.
+let gridCache = null;
+function ecgGridCache() {
+  if (gridCache && gridCache.width === ecgCv.width && gridCache.height === ecgCv.height) return gridCache;
+  const c = document.createElement('canvas');
+  c.width = ecgCv.width; c.height = ecgCv.height;
+  const g = c.getContext('2d');
+  const W = c.width, H = c.height, rowH = H / 3;
+  g.fillStyle = '#0a0d12'; g.fillRect(0, 0, W, H);
+  const big = W / (STRIP_MS / 200);          // 200 ms per large box at 25 mm/s
+  for (let row = 0; row < 3; row++) {
+    const y0 = row * rowH;
+    g.save();
+    g.beginPath(); g.rect(0, y0, W, rowH); g.clip();
+    g.strokeStyle = 'rgba(255,90,90,0.070)'; g.lineWidth = 1;
+    g.beginPath();
+    for (let x = 0; x <= W; x += big / 5) { g.moveTo(x, y0); g.lineTo(x, y0 + rowH); }
+    for (let y = y0; y <= y0 + rowH; y += big / 5) { g.moveTo(0, y); g.lineTo(W, y); }
+    g.stroke();
+    g.strokeStyle = 'rgba(255,90,90,0.18)';
+    g.beginPath();
+    for (let x = 0; x <= W; x += big) { g.moveTo(x, y0); g.lineTo(x, y0 + rowH); }
+    for (let y = y0; y <= y0 + rowH; y += big) { g.moveTo(0, y); g.lineTo(W, y); }
+    g.stroke();
+    g.restore();
+    g.strokeStyle = 'rgba(120,140,170,0.22)'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, y0 + rowH - 0.5); g.lineTo(W, y0 + rowH - 0.5); g.stroke();
   }
-  const gain = (H * 0.34) / peak;
-  const mid = H * 0.56;
+  gridCache = c;
+  return c;
+}
+
+// common gain across all three leads, so their relative heights are meaningful
+function ecgGain(h, rowH) {
+  let peak = 0.25;
+  const n = h.hx.length;
+  for (let i = Math.max(0, n - 6000); i < n; i++) {
+    for (const L of LEADS) { const a = Math.abs(h.lead(i, L.deg)); if (a > peak) peak = a; }
+  }
+  return (rowH * 0.36) / peak;
+}
+
+function drawEcg(h) {
+  const W = ecgCv.width, H = ecgCv.height, rowH = H / 3;
+  ectx.drawImage(ecgGridCache(), 0, 0);
+
+  const n = h.hx.length;
+  const gain = ecgGain(h, rowH);
   const t1 = h.timeMs, t0 = t1 - STRIP_MS;
 
-  ectx.strokeStyle = '#3ddc84';
-  ectx.lineWidth = 1.7;
-  ectx.lineJoin = 'round';
-  ectx.shadowColor = 'rgba(61,220,132,0.45)';
-  ectx.shadowBlur = 5;
-  ectx.beginPath();
-  let started = false;
-  for (let i = 0; i < n; i++) {
-    const t = h.ecgT[i];
-    if (t < t0) continue;
-    const x = ((t - t0) / STRIP_MS) * W;
-    const y = mid - h.ecg[i] * gain;
-    if (!started) { ectx.moveTo(x, y); started = true; } else ectx.lineTo(x, y);
-  }
-  ectx.stroke();
-  ectx.shadowBlur = 0;
+  // One point per pixel column (min and max), instead of one per sample — the
+  // trace is identical but there are ~4× fewer segments to stroke.
+  const cols = W | 0;
+  const lo = new Float32Array(cols), hi = new Float32Array(cols);
 
-  // leading edge
-  if (started) {
-    const x = W - 1;
-    ectx.fillStyle = 'rgba(61,220,132,0.9)';
-    ectx.fillRect(x - 2, 0, 3, H);
+  LEADS.forEach((L, row) => {
+    const y0 = row * rowH, mid = y0 + rowH * 0.55;
+    const on = row === activeLead;
+
+    ectx.font = on ? '700 15px ui-sans-serif,system-ui,sans-serif'
+                   : '600 14px ui-sans-serif,system-ui,sans-serif';
+    ectx.fillStyle = on ? '#e0b95c' : 'rgba(140,160,190,0.75)';
+    ectx.textAlign = 'left'; ectx.textBaseline = 'top';
+    ectx.fillText(L.name + '  ' + L.deg + '°', 12, y0 + 8);
+
+    if (n < 2) return;
+    lo.fill(Infinity); hi.fill(-Infinity);
+    let any = false;
+    for (let i = 0; i < n; i++) {
+      const t = h.ecgT[i];
+      if (t < t0) continue;
+      const c = ((t - t0) / STRIP_MS) * cols | 0;
+      if (c < 0 || c >= cols) continue;
+      const v = h.lead(i, L.deg);
+      if (v < lo[c]) lo[c] = v;
+      if (v > hi[c]) hi[c] = v;
+      any = true;
+    }
+    if (!any) return;
+
+    ectx.strokeStyle = on ? '#3ddc84' : 'rgba(61,220,132,0.42)';
+    ectx.lineWidth = on ? 1.9 : 1.4;
+    ectx.lineJoin = 'round';
+    ectx.beginPath();
+    let started = false;
+    for (let c = 0; c < cols; c++) {
+      if (hi[c] === -Infinity) continue;
+      const yTop = mid - hi[c] * gain, yBot = mid - lo[c] * gain;
+      if (!started) { ectx.moveTo(c, yTop); started = true; } else ectx.lineTo(c, yTop);
+      if (yBot !== yTop) ectx.lineTo(c, yBot);
+    }
+    ectx.stroke();
+
+    ectx.fillStyle = 'rgba(224,185,92,0.65)';
+    for (const b of h.beats) {
+      if (b < t0) continue;
+      ectx.fillRect(((b - t0) / STRIP_MS) * W - 0.5, y0 + rowH - 9, 1.5, 6);
+    }
+  });
+
+  ectx.fillStyle = 'rgba(61,220,132,0.85)';
+  ectx.fillRect(W - 3, 0, 3, H);
+}
+
+// ── vectorcardiogram: the path traced by the tip of the heart vector ───────
+function drawVcg(h) {
+  const W = vcgCv.width, H = vcgCv.height;
+  const cx = W / 2, cy = H / 2;
+  vctx.fillStyle = '#0a0d12';
+  vctx.fillRect(0, 0, W, H);
+
+  const n = h.hx.length;
+  let peak = 0.3;
+  for (let i = Math.max(0, n - 3000); i < n; i++) {
+    const m = Math.hypot(h.hx[i], h.hy[i]); if (m > peak) peak = m;
+  }
+  const B = i => h.body(i);
+  const R = Math.min(W, H) * 0.40 / peak;
+
+  // hexaxial reference: every 30°, with the limb leads named
+  vctx.font = '600 15px ui-sans-serif,system-ui,sans-serif';
+  vctx.textAlign = 'center'; vctx.textBaseline = 'middle';
+  const rad = Math.min(W, H) * 0.44;
+  for (let d = 0; d < 360; d += 30) {
+    const r = d * Math.PI / 180;
+    const lead = LEADS.find(L => L.deg === d);
+    vctx.strokeStyle = lead ? 'rgba(224,185,92,0.30)' : 'rgba(120,140,170,0.13)';
+    vctx.lineWidth = lead ? 1.6 : 1;
+    vctx.beginPath();
+    vctx.moveTo(cx, cy);
+    vctx.lineTo(cx + Math.cos(r) * rad, cy + Math.sin(r) * rad);
+    vctx.stroke();
+    if (lead) {
+      const on = LEADS[activeLead].deg === d;
+      vctx.fillStyle = on ? '#e0b95c' : 'rgba(224,185,92,0.55)';
+      vctx.fillText(lead.name, cx + Math.cos(r) * (rad + 16), cy + Math.sin(r) * (rad + 16));
+    }
   }
 
-  // beat ticks
-  ectx.fillStyle = 'rgba(224,185,92,0.75)';
-  for (const b of h.beats) {
-    if (b < t0) continue;
-    const x = ((b - t0) / STRIP_MS) * W;
-    ectx.fillRect(x - 0.5, H - 12, 1.5, 8);
+  // the loop itself, over roughly the last beat
+  const rr = h.beats.length > 1 ? h.beats[h.beats.length-1] - h.beats[h.beats.length-2] : 900;
+  const span = Math.min(1400, Math.max(400, rr * 1.05));
+  const tCut = h.timeMs - span;
+  vctx.lineWidth = 2.2;
+  vctx.lineJoin = 'round';
+  vctx.lineCap = 'round';
+  const BANDS = 8;                        // batched fade, not one stroke per sample
+  for (let band = BANDS - 1; band >= 0; band--) {
+    const a0 = band / BANDS, a1 = (band + 1) / BANDS;
+    vctx.strokeStyle = `rgba(150,225,255,${(1 - a0) * 0.8 + 0.08})`;
+    vctx.beginPath();
+    let started = false;
+    for (let i = 0; i < n; i++) {
+      const t = h.ecgT[i];
+      if (t < tCut) continue;
+      const age = (h.timeMs - t) / span;
+      if (age < a0 || age > a1 + 0.02) { started = false; continue; }
+      const bv = B(i);
+      const x = cx + bv.x * R, y = cy + bv.y * R;
+      if (!started) { vctx.moveTo(x, y); started = true; } else vctx.lineTo(x, y);
+    }
+    vctx.stroke();
   }
+
+  // current vector, and its projection onto the selected lead axis
+  const d = n ? h.body(n - 1) : { x: 0, y: 0 };
+  const L = LEADS[activeLead], lr = L.deg * Math.PI / 180;
+  const proj = d.x * Math.cos(lr) + d.y * Math.sin(lr);
+  const px = cx + Math.cos(lr) * proj * R, py = cy + Math.sin(lr) * proj * R;
+  const tx = cx + d.x * R, ty = cy + d.y * R;
+
+  vctx.strokeStyle = 'rgba(61,220,132,0.55)';
+  vctx.setLineDash([5, 5]); vctx.lineWidth = 1.6;
+  vctx.beginPath(); vctx.moveTo(tx, ty); vctx.lineTo(px, py); vctx.stroke();
+  vctx.setLineDash([]);
+
+  vctx.strokeStyle = '#3ddc84'; vctx.lineWidth = 5;
+  vctx.beginPath(); vctx.moveTo(cx, cy); vctx.lineTo(px, py); vctx.stroke();
+
+  arrow(vctx, cx, cy, tx, ty, '#e0b95c', 4);
+  vctx.fillStyle = 'rgba(120,140,170,0.55)';
+  vctx.fillRect(cx - 2, cy - 2, 4, 4);
+}
+
+function arrow(ctx, x0, y0, x1, y1, color, w) {
+  const a = Math.atan2(y1 - y0, x1 - x0);
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  if (len < 2) return;
+  const head = Math.min(len * 0.34, w * 4.5);
+  ctx.strokeStyle = color; ctx.fillStyle = color;
+  ctx.lineWidth = w; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x1 - head * Math.cos(a - 0.42), y1 - head * Math.sin(a - 0.42));
+  ctx.lineTo(x1 - head * Math.cos(a + 0.42), y1 - head * Math.sin(a + 0.42));
+  ctx.closePath(); ctx.fill();
+}
+
+// ── the net dipole drawn on the heart, with the lead axis it projects onto ──
+function drawDipole(h) {
+  const W = heartCv.width, H = heartCv.height;
+  const cx = W * 0.50, cy = H * 0.66;           // roughly the ventricular centre
+  const n = h.hx.length;
+  if (!n) return;
+  const d = h.dipole();
+  const L = LEADS[activeLead];
+  const lr = (L.deg - BODY_TILT) * Math.PI / 180;   // the axis in drawing coords
+
+  // autoscale to the recent peak so the arrow always fits the canvas
+  let peak = 0.4;
+  for (let i = Math.max(0, n - 3000); i < n; i++) {
+    const m = Math.hypot(h.hx[i], h.hy[i]); if (m > peak) peak = m;
+  }
+  const S = (W * 0.26) / peak;
+
+  const ax = Math.cos(lr), ay = Math.sin(lr), R = W * 0.30;
+  hctx.save();
+  hctx.setLineDash([7, 6]);
+  hctx.lineWidth = 1.4;
+  hctx.strokeStyle = 'rgba(224,185,92,0.32)';
+  hctx.beginPath();
+  hctx.moveTo(cx - ax * R, cy - ay * R);
+  hctx.lineTo(cx + ax * R, cy + ay * R);
+  hctx.stroke();
+  hctx.setLineDash([]);
+
+  hctx.font = '600 12px ui-sans-serif,system-ui,sans-serif';
+  hctx.fillStyle = 'rgba(224,185,92,0.85)';
+  hctx.textAlign = 'center'; hctx.textBaseline = 'middle';
+  hctx.fillText('lead ' + L.name, cx + ax * R * 0.82, cy + ay * R * 0.82);
+
+  const proj = d.x * ax + d.y * ay;
+
+  // the component along the lead axis — this is the height of the trace
+  hctx.strokeStyle = 'rgba(61,220,132,0.9)';
+  hctx.lineWidth = 5; hctx.lineCap = 'round';
+  hctx.beginPath();
+  hctx.moveTo(cx, cy);
+  hctx.lineTo(cx + ax * proj * S, cy + ay * proj * S);
+  hctx.stroke();
+
+  hctx.setLineDash([4, 4]); hctx.lineWidth = 1.3;
+  hctx.strokeStyle = 'rgba(61,220,132,0.45)';
+  hctx.beginPath();
+  hctx.moveTo(cx + d.x * S, cy + d.y * S);
+  hctx.lineTo(cx + ax * proj * S, cy + ay * proj * S);
+  hctx.stroke();
+  hctx.setLineDash([]);
+
+  arrow(hctx, cx, cy, cx + d.x * S, cy + d.y * S, '#e0b95c', 3.5);
+  hctx.restore();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1119,7 +1428,7 @@ function drawEcg(h) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const heart = new Heart();
-let running = true, speed = 0.5;
+let running = true, speed = 0.3;
 
 const $ = id => document.getElementById(id);
 
@@ -1148,8 +1457,16 @@ const tg = (id, key) => $(id).onclick = () => {
   $(id).classList.toggle('on', show[key]);
 };
 tg('tgArrows', 'arrows');
+tg('tgDipole', 'dipole');
 tg('tgLabels', 'labels');
 tg('tgRefr', 'refractory');
+
+[['ldI',0],['ldII',1],['ldIII',2]].forEach(([id, i]) => {
+  $(id).onclick = () => {
+    activeLead = i;
+    ['ldI','ldII','ldIII'].forEach((q, k) => $(q).classList.toggle('on', k === i));
+  };
+});
 
 heartCv.addEventListener('click', e => {
   const r = heartCv.getBoundingClientRect();
@@ -1173,15 +1490,17 @@ let lastUi = 0;
 function frame(ts) {
   if (running) {
     // integrate one display frame's worth of simulated time
-    const steps = Math.max(1, Math.round(16.7 * speed / msPerStep()));
+    const steps = Math.min(260, Math.max(1, Math.round(16.7 * speed / msPerStep())));
     for (let s = 0; s < steps; s++) heart.step();
   }
 
   drawField(heart);
   drawOutlines();
   if (show.arrows) drawArrows(heart);
+  if (show.dipole) drawDipole(heart);
   if (show.labels) drawLabels();
   drawEcg(heart);
+  drawVcg(heart);
 
   if (ts - lastUi > 250) {
     lastUi = ts;
@@ -1198,6 +1517,7 @@ function frame(ts) {
     $('rhythm').textContent = rl.t;
     $('rhythm').classList.toggle('bad', rl.bad);
     $('clock').textContent = (heart.timeMs / 1000).toFixed(1) + ' s';
+    $('axis').textContent = (fib || heart.axis === null) ? '—' : heart.axis;
   }
   requestAnimationFrame(frame);
 }

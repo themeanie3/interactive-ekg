@@ -1,14 +1,19 @@
 # Cardiac Excitation Simulator
 
 An excitable-media simulation of the heart's electrical activity, running on an
-anatomical conduction system, with propagation vectors and an ECG derived from
-the same field you are watching.
+anatomical conduction system, with propagation vectors, the net
+heart vector, and three limb leads derived from that vector.
 
 Open `index.html` in a browser. There is no build step and no dependencies.
 
+It runs deliberately slower than real time (the speed slider starts at 0.3×) —
+the point is to watch the wave move.
+
 <p align="center"><img src="shots/03-qrs.png" width="520" alt="mid-QRS: the wavefront sweeping from the septum toward the apex"></p>
 
-<p align="center"><img src="shots/ecg-sinus.png" width="760" alt="derived lead II: P wave, QRS and T wave on ECG graph paper"></p>
+<p align="center"><img src="shots/ecg-sinus.png" width="760" alt="three limb leads derived from one vector"></p>
+
+<p align="center"><img src="shots/vcg.png" width="330" alt="vectorcardiogram loop against the hexaxial reference"></p>
 
 ## What it is
 
@@ -52,14 +57,28 @@ node, and with the AV node removed, exactly zero ventricular cells are.
 
 ## The overlays
 
-**Propagation vectors** point along `−∇u`, the direction the wavefront is
-actually travelling, and are drawn only where a cell sits in a live front. During
-reentry they visibly circulate around the phase singularity.
+Every wavefront is a little current dipole pointing the way it travels. Sum them
+over the tissue and you get **one vector**, and the deflection in any lead is
+just that vector projected onto the lead's axis. The whole ECG comes from this,
+and the overlays are built to make the link visible rather than assert it.
 
-**The ECG** is a genuine pseudo-electrogram integrated over the whole field,
-`φ = Σ (∇u·r̂)/r²`, at a virtual electrode placed down and to the left for a
-roughly lead-II axis. The P wave, PR interval, QRS, and T wave are consequences
-of the physics, and they fall apart on their own during fibrillation.
+**Propagation vectors** (blue) point along `−∇u` — the direction each patch of
+wavefront is travelling. They appear only on live fronts, and during reentry
+they visibly circulate around the phase singularity.
+
+**The net dipole** (gold arrow) is the sum of all of them: the heart vector. The
+green bar beside it is that vector's component along the selected lead axis —
+which *is* the height of the trace at that instant. Watch the arrow swing during
+the QRS and the green bar grow and shrink with the R wave.
+
+**Three limb leads** are drawn from the one vector: I at 0°, II at 60°, III at
+120°. Nothing else differs between them. Because they are projections of a
+single vector, Einthoven's law (II = I + III) holds exactly — verified to
+0.0000 — and the mean QRS axis of ~60° is why lead II is the tallest.
+
+**The vector loop** is the vectorcardiogram: the path traced by the tip of the
+heart vector over one beat. A small loop for the P wave, a large one for the
+QRS, a slower one for the T.
 
 ## Things to try
 
@@ -70,6 +89,30 @@ of the physics, and they fall apart on their own during fibrillation.
   propagate; sinus takes back over.
 - Click anywhere on the myocardium to stimulate it directly, and try landing an
   ectopic beat on the tail of the preceding one.
+- **Switch the lead axis** between I, II and III and watch the *same beat*
+  change shape. The vector never changes — only the axis you measure it along.
+- Watch the gold arrow during the QRS: it sweeps from the septum toward the
+  apex and left, which is exactly why the QRS is upright in II and III.
+
+## Why the beat has the shape it does
+
+Getting a tracing that a clinician would accept took four corrections, each
+traceable to something physical rather than to curve-fitting:
+
+- **A flat PR segment** needs the atria to finish well before the ventricles
+  start. Speeding atrial conduction brings the P wave down to ~90 ms, leaving a
+  genuine isoelectric gap before the QRS.
+- **A narrow QRS** needs the ventricles to fire nearly at once, which is what
+  the subendocardial Purkinje network is for. Extending it over the whole
+  endocardium brought the QRS from 123 ms to ~95 ms.
+- **No His deflection.** The conduction system is under 1% of the muscle mass,
+  so it contributes nothing measurable at the body surface — which is why a His
+  recording needs an intracardiac catheter. Excluding it removed a spurious
+  bump between P and QRS.
+- **A flat ST segment.** Atrial repolarization was landing in the ST segment and
+  dragging it down. Real atrial action potentials are much shorter than
+  ventricular ones; shortening them hides atrial repolarization inside the QRS,
+  where it belongs, and the ST returns to baseline.
 
 ## Two modelling decisions worth knowing about
 
@@ -101,13 +144,19 @@ Resulting intervals, measured from the simulation:
 
 | | 45 bpm | 60 bpm | 72 bpm | 110 bpm | 160 bpm | normal |
 |---|---|---|---|---|---|---|
-| PR | 139 | 140 | 142 | 146 | 108 | 120–200 ms |
-| QRS | 113 | 114 | 114 | 118 | 123 | ≤ 120 ms |
-| QT | 375 | 347 | 329 | 289 | 266 | 350–430 @ 60 |
+| PR | 162 | 164 | 166 | 174 | 82 | 120–200 ms |
+| QRS | 94 | 95 | 96 | 101 | 108 | ≤ 120 ms |
+| QT | 457 | 417 | 389 | 328 | 292 | 350–430 @ 60 |
+| QRS axis | 60 | 61 | 61 | 60 | 56 | −30 to +90° |
 
-The measured rate matches the SA setting exactly at every rate. PR shortens at
-160 bpm because the P wave starts landing on the preceding T — which is what
-happens in a real tachycardia too.
+The measured rate matches the SA setting exactly from 45 to 160 bpm. PR
+*lengthens* slightly as the rate climbs, which is real behaviour — the AV node
+recovers more slowly than the tissue around it, and pushing the rate high enough
+makes it drop beats. In complete heart block, PR is reported as nothing at all
+rather than as a number, because the atria and ventricles are no longer related.
+
+Lead amplitudes at 60 bpm: I = 2.02, II = 3.58, III = 1.85, with the T wave
+about 0.3 of the R. `II − (I + III)` is zero to four decimals.
 
 PR, QRS and QT are read from the tissue rather than from the waveform — those
 intervals are *defined* by activation and recovery timing, and measuring them
@@ -123,7 +172,12 @@ block `P`, and `run(ms)` to advance the simulation without waiting on real time:
 const { heart, run } = window.__sim;
 heart.reset(); heart.bpm = 60;
 run(10000);
-console.log(heart.rate(), heart.iv);   // → 60 { pr: 140, qrs: 114, qt: 347 }
+console.log(heart.rate(), heart.iv, heart.axis);
+// → 60 { pr: 164, qrs: 95, qt: 417 } 61
+
+// leads are projections of the same vector, so this is exactly zero
+const i = heart.hx.length - 1;
+console.log(heart.lead(i, 60) - (heart.lead(i, 0) + heart.lead(i, 120)));
 ```
 
 Changing anything in `P` or `REGION` takes effect after `heart.retune()`.
